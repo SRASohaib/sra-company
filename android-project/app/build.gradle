@@ -32,4 +32,4 @@ android {
 
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
-}[span_5](start_span)[span_5](end_span)
+}
