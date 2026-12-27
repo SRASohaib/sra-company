@@ -3,7 +3,7 @@ name: Build SRA Service Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, work/technician-android-integration ]
 
 jobs:
   build-apk:
