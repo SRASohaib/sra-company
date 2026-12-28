@@ -359,6 +359,99 @@ public final class SupabaseTechnicianApi {
         return requestArray("GET", path, token, null);
     }
 
+    /** Lists the signed-in technician's own helpdesk tickets. */
+    public JSONArray getOwnHelpdeskTickets(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "helpdesk", "view", token)) {
+            throw new SecurityException("Helpdesk view is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        return requestArray("POST", "/rest/v1/rpc/technician_list_own_helpdesk_tickets", token, body);
+    }
+
+    /** Creates a technician-owned helpdesk ticket with server-side tenant and identity checks. */
+    public JSONObject createHelpdeskTicket(JSONObject technicianProfile, String subject, String description,
+                                           String category, String priority, String serviceCallId) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "helpdesk", "create", token)) {
+            throw new SecurityException("Helpdesk ticket creation is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        body.put("p_subject", subject == null ? "" : subject.trim());
+        body.put("p_description", description == null ? "" : description.trim());
+        body.put("p_category", category == null ? "general" : category);
+        body.put("p_priority", priority == null ? "normal" : priority);
+        body.put("p_service_call_id", serviceCallId == null || serviceCallId.isEmpty() ? JSONObject.NULL : serviceCallId);
+        body.put("p_request_key", UUID.randomUUID().toString());
+        String response = requestText("POST", "/rest/v1/rpc/technician_create_helpdesk_ticket", token, body);
+        if (response == null || response.trim().isEmpty()) throw new IllegalStateException("Server did not confirm the helpdesk ticket.");
+        return new JSONObject(response);
+    }
+
+    /** Adds a reply to an open ticket owned by the signed-in technician. */
+    public String addHelpdeskReply(JSONObject technicianProfile, String ticketId, String message) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "helpdesk", "create", token)) {
+            throw new SecurityException("Helpdesk replies are disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_ticket_id", ticketId);
+        body.put("p_message", message == null ? "" : message.trim());
+        body.put("p_request_key", UUID.randomUUID().toString());
+        String result = requestText("POST", "/rest/v1/rpc/technician_add_helpdesk_reply", token, body);
+        return result == null ? "" : result.replace("\\\"", "").trim();
+    }
+
+    /** Lists notifications addressed only to the signed-in technician. */
+    public JSONArray getOwnNotifications(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "notifications", "view", token)) {
+            throw new SecurityException("Notifications are disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        return requestArray("POST", "/rest/v1/rpc/technician_list_own_notifications", token, body);
+    }
+
+    /** Marks only the technician's own notification as read. */
+    public boolean markNotificationRead(JSONObject technicianProfile, String notificationId) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "notifications", "edit", token)) {
+            throw new SecurityException("Notification updates are disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_notification_id", notificationId);
+        String result = requestText("POST", "/rest/v1/rpc/technician_mark_notification_read", token, body);
+        return "true".equalsIgnoreCase(result.replace("\\\"", "").trim());
+    }
+
     /** Uploads one customer-consented photo or short video to a private tenant/call path. */
     public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
                                       String caption, boolean customerConsent) throws Exception {
