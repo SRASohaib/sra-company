@@ -69,11 +69,32 @@ public final class SupabaseTechnicianApi {
         String userId = user.getString("id");
         String path = "/rest/v1/technicians?select=id,business_id,user_id,name,phone,is_active"
                 + "&user_id=eq." + encode(userId) + "&is_active=eq.true&order=created_at.asc";
-        JSONArray profiles = requestArray("GET", path, requireFreshSession().getString("access_token"), null);
-        if (profiles.length() == 0) {
-            throw new SecurityException("No active technician profile is linked to this login.");
+        String accessToken = requireFreshSession().getString("access_token");
+        JSONArray profiles = requestArray("GET", path, accessToken, null);
+        JSONArray memberships = requestArray("GET",
+                "/rest/v1/business_members?select=business_id,role&user_id=eq." + encode(userId)
+                        + "&role=eq.technician",
+                accessToken, null);
+        JSONArray permittedProfiles = new JSONArray();
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.getJSONObject(i);
+            boolean hasTechnicianMembership = false;
+            for (int j = 0; j < memberships.length(); j++) {
+                if (profile.optString("business_id").equals(
+                        memberships.getJSONObject(j).optString("business_id"))) {
+                    hasTechnicianMembership = true;
+                    break;
+                }
+            }
+            if (hasTechnicianMembership
+                    && hasModulePermission(profile.getString("business_id"), "profile", "view", accessToken)) {
+                permittedProfiles.put(profile);
+            }
         }
-        return profiles;
+        if (permittedProfiles.length() == 0) {
+            throw new SecurityException("No active technician profile with an enabled App profile permission was found.");
+        }
+        return permittedProfiles;
     }
 
     /**
@@ -92,11 +113,16 @@ public final class SupabaseTechnicianApi {
                 || !technicianProfile.optBoolean("is_active", false)) {
             throw new SecurityException("Selected technician profile does not belong to the active login.");
         }
+        String accessToken = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"),
+                "assigned_calls", "view", accessToken)) {
+            throw new SecurityException("Assigned Calls access is disabled for this technician.");
+        }
         String path = "/rest/v1/service_calls?select=*"
                 + "&business_id=eq." + encode(technicianProfile.getString("business_id"))
                 + "&technician_id=eq." + encode(technicianProfile.getString("id"))
                 + "&order=created_at.desc";
-        return requestArray("GET", path, requireFreshSession().getString("access_token"), null);
+        return requestArray("GET", path, accessToken, null);
     }
 
     /** Clears local credentials. Server-side access is additionally controlled by Auth and RLS. */
@@ -146,6 +172,47 @@ public final class SupabaseTechnicianApi {
         } catch (Exception refreshFailure) {
             sessionStore.clear();
             throw new SecurityException("Session could not be refreshed. Please sign in again.");
+        }
+    }
+
+    /**
+     * Fail-closed server permission check. This RPC is part of the tenant
+     * permission registry candidate; until that schema is installed and tested,
+     * the Android app intentionally refuses to expose protected modules.
+     */
+    private boolean hasModulePermission(String businessId, String moduleKey,
+                                        String action, String accessToken) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", businessId);
+        body.put("p_module_key", moduleKey);
+        body.put("p_action", action);
+        String response = requestText("POST", "/rest/v1/rpc/has_business_module_permission",
+                accessToken, body);
+        if ("true".equalsIgnoreCase(response.trim())) return true;
+        if ("false".equalsIgnoreCase(response.trim())) return false;
+        throw new SecurityException("Technician permission service returned an invalid response.");
+    }
+
+    private String requestText(String method, String path, String accessToken, JSONObject body) throws Exception {
+        HttpURLConnection connection = open(method, path, accessToken, body != null);
+        try {
+            if (body != null) {
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+            }
+            int status = connection.getResponseCode();
+            String responseText = readResponse(status >= 200 && status < 400
+                    ? connection.getInputStream() : connection.getErrorStream());
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("Supabase request failed (" + status + "): " + safeError(responseText));
+            }
+            return responseText;
+        } finally {
+            connection.disconnect();
         }
     }
 
