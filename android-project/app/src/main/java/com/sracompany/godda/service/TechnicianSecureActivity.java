@@ -61,6 +61,8 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canMarkNotificationsRead;
     private String pendingCollectionCallId;
     private String pendingCollectionRequestKey;
+    private String pendingHelpdeskReplyTicketId;
+    private String pendingHelpdeskReplyRequestKey;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -807,11 +809,19 @@ public final class TechnicianSecureActivity extends Activity {
                         return;
                     }
                     JSONObject profileSnapshot = selectedProfile;
+                    String ticketId = ticket.optString("id");
+                    if (!ticketId.equals(pendingHelpdeskReplyTicketId) || pendingHelpdeskReplyRequestKey == null) {
+                        pendingHelpdeskReplyTicketId = ticketId;
+                        pendingHelpdeskReplyRequestKey = UUID.randomUUID().toString();
+                    }
+                    String requestKey = pendingHelpdeskReplyRequestKey;
                     setBusy(true, "Sending helpdesk reply…");
                     executor.execute(() -> {
                         try {
-                            api.addHelpdeskReply(profileSnapshot, ticket.getString("id"), value);
+                            api.addHelpdeskReply(profileSnapshot, ticketId, value, requestKey);
                             runOnUiThread(() -> {
+                                pendingHelpdeskReplyTicketId = null;
+                                pendingHelpdeskReplyRequestKey = null;
                                 setBusy(false, "Reply sent.");
                                 loadHelpdesk();
                             });
