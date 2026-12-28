@@ -6,6 +6,9 @@ import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -37,6 +40,10 @@ public final class TechnicianSecureActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SupabaseTechnicianApi api;
     private TechnicianPendingActionStore pendingActionStore;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean networkCallbackRegistered;
+    private volatile boolean retryInProgress;
     private EditText emailInput;
     private EditText passwordInput;
     private Button signInButton;
@@ -88,7 +95,45 @@ public final class TechnicianSecureActivity extends Activity {
             signInButton.setEnabled(false);
             return;
         }
+        connectivityManager = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
         if (api.hasStoredSession()) restoreSession();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        registerNetworkCallback();
+    }
+
+    @Override
+    protected void onStop() {
+        unregisterNetworkCallback();
+        super.onStop();
+    }
+
+    private void registerNetworkCallback() {
+        if (connectivityManager == null || networkCallbackRegistered) return;
+        try {
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    runOnUiThread(() -> retryPendingActions());
+                }
+            };
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+            connectivityManager.registerNetworkCallback(request, networkCallback);
+            networkCallbackRegistered = true;
+        } catch (Exception ignored) {
+            statusText.setText("Automatic sync monitoring is unavailable. Pending work will retry when you reopen the app or select your profile.");
+        }
+    }
+
+    private void unregisterNetworkCallback() {
+        if (connectivityManager == null || networkCallback == null || !networkCallbackRegistered) return;
+        try { connectivityManager.unregisterNetworkCallback(networkCallback); } catch (Exception ignored) { }
+        networkCallbackRegistered = false;
+        networkCallback = null;
     }
 
     private void buildScreen() {
@@ -284,12 +329,14 @@ public final class TechnicianSecureActivity extends Activity {
 
     /** Replays encrypted, idempotent writes after a valid technician profile is selected. */
     private void retryPendingActions() {
-        if (pendingActionStore == null || selectedProfile == null) return;
+        if (pendingActionStore == null || selectedProfile == null || retryInProgress) return;
+        retryInProgress = true;
         JSONObject profileSnapshot = selectedProfile;
         executor.execute(() -> {
             try {
                 JSONArray actions = pendingActionStore.list();
                 int sent = 0;
+                int waiting = 0;
                 for (int i = 0; i < actions.length(); i++) {
                     JSONObject item = actions.optJSONObject(i);
                     if (item == null || !profileSnapshot.optString("business_id").equals(item.optString("business_id"))) continue;
@@ -298,7 +345,7 @@ public final class TechnicianSecureActivity extends Activity {
                     String key = item.optString("request_key");
                     JSONObject details = item.optJSONObject("details");
                     JSONObject call = item.optJSONObject("call");
-                    if (details == null || key.isEmpty()) continue;
+                    if (details == null || key.isEmpty()) { waiting++; continue; }
                     JSONObject storedProfile = item.optJSONObject("profile");
                     if (storedProfile == null || !profileSnapshot.optString("id").equals(storedProfile.optString("id"))) continue;
                     if ("self_call".equals(type)) {
@@ -306,15 +353,22 @@ public final class TechnicianSecureActivity extends Activity {
                     } else if ("job_report".equals(type) && call != null) {
                         api.submitJobReport(profileSnapshot, call, details, key);
                     } else {
+                        waiting++;
                         continue;
                     }
                     pendingActionStore.remove(id);
                     sent++;
                 }
                 final int synced = sent;
-                if (synced > 0) runOnUiThread(() -> statusText.setText(synced + " saved action(s) synced successfully."));
+                final int remaining = Math.max(0, actions.length() - sent);
+                runOnUiThread(() -> {
+                    if (synced > 0) statusText.setText(synced + " saved action(s) synced. " + remaining + " remain queued.");
+                    else if (remaining > 0) statusText.setText(remaining + " saved action(s) waiting for connection, matching profile, or server permission. They remain encrypted.");
+                });
             } catch (Exception retryError) {
-                runOnUiThread(() -> statusText.setText("Some saved actions are waiting for a connection or server permission. They remain encrypted for retry."));
+                runOnUiThread(() -> statusText.setText("Saved actions remain encrypted and queued. Sync will retry when the connection returns or the app is reopened."));
+            } finally {
+                retryInProgress = false;
             }
         });
     }
