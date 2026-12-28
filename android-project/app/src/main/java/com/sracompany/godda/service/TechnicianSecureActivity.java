@@ -46,6 +46,7 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean pendingCustomerConsent;
     private boolean canAttachWorkMedia;
     private boolean canReturnParts;
+    private boolean canStartCalls;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -223,10 +224,16 @@ public final class TechnicianSecureActivity extends Activity {
             boolean canUpload = false;
             boolean canViewParts = false;
             boolean canReturn = false;
+            boolean canStart = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
                 // Fail closed: feature remains hidden when permission lookup fails.
+            }
+            try {
+                canStart = api.isModuleActionAllowed(profileSnapshot, "assigned_calls", "edit");
+            } catch (Exception ignored) {
+                // Fail closed: job start controls remain hidden.
             }
             try {
                 canViewParts = api.isModuleActionAllowed(profileSnapshot, "parts_rental_return", "view");
@@ -243,12 +250,14 @@ public final class TechnicianSecureActivity extends Activity {
             final boolean allowUpload = canUpload;
             final boolean allowViewParts = canViewParts;
             final boolean allowReturn = canReturn;
+            final boolean allowStart = canStart;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
                     selfEnteredCallButton.setVisibility(allowAdd ? View.VISIBLE : View.GONE);
                     canAttachWorkMedia = allowUpload;
                     canReturnParts = allowReturn;
+                    canStartCalls = allowStart;
                     loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
@@ -269,6 +278,24 @@ public final class TechnicianSecureActivity extends Activity {
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> setBusy(false, "Parts custody unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+
+    private void startAssignedCall(JSONObject call) {
+        if (selectedProfile == null) return;
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Starting assigned job…");
+        executor.execute(() -> {
+            try {
+                api.startAssignedCall(profileSnapshot, call);
+                runOnUiThread(() -> {
+                    setBusy(false, "Job started. Status updated to In Progress.");
+                    loadCalls();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Job could not be started: " + safeMessage(error)));
             }
         });
     }
@@ -527,6 +554,14 @@ public final class TechnicianSecureActivity extends Activity {
             item.setTextColor(0xff203247);
             card.addView(item);
 
+            String callStatus = call.optString("status", "");
+            if (canStartCalls && ("pending".equals(callStatus) || "assigned".equals(callStatus))) {
+                Button start = new Button(this);
+                start.setText("Start Job");
+                start.setOnClickListener(v -> startAssignedCall(call));
+                card.addView(start);
+            }
+
             if (canAttachWorkMedia) {
             CheckBox consent = new CheckBox(this);
             consent.setText("Customer has agreed to share this work photo/video");
@@ -607,6 +642,7 @@ public final class TechnicianSecureActivity extends Activity {
                 loadPartsButton.setVisibility(View.GONE);
                 canAttachWorkMedia = false;
                 canReturnParts = false;
+                canStartCalls = false;
                 signOutButton.setVisibility(View.GONE);
                 profileSpinner.setVisibility(View.GONE);
                 setBusy(false, "Signed out.");
