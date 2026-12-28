@@ -2,6 +2,9 @@ package com.sracompany.godda.service;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.FrameLayout;
 import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
@@ -21,7 +24,19 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         webView = new WebView(this);
-        setContentView(webView);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        Button secureTechnicianButton = new Button(this);
+        secureTechnicianButton.setText("Secure Tech Login");
+        FrameLayout.LayoutParams secureButtonParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        secureButtonParams.setMargins(0, 8, 8, 0);
+        root.addView(secureTechnicianButton, secureButtonParams);
+        secureTechnicianButton.setOnClickListener(v ->
+                startActivity(new Intent(MainActivity.this, TechnicianSecureActivity.class)));
+        setContentView(root);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
