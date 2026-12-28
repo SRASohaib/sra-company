@@ -24,8 +24,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * First native, read-only technician session screen. The legacy WebView remains
- * available until workflow parity and backend acceptance tests are completed.
+ * Native technician workflow screen. The legacy WebView remains available
+ * during migration until full workflow parity and backend acceptance tests pass.
  */
 public final class TechnicianSecureActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
