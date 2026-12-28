@@ -423,6 +423,7 @@ public final class TechnicianSecureActivity extends Activity {
     private void refreshFeatureAccess() {
         if (selectedProfile == null || api == null) {
             selfEnteredCallButton.setVisibility(View.GONE);
+            loadCallsButton.setVisibility(View.GONE);
             canAttachWorkMedia = false;
             canCollectPayments = false;
             canViewEarnings = false;
@@ -440,6 +441,7 @@ public final class TechnicianSecureActivity extends Activity {
         }
         JSONObject profileSnapshot = selectedProfile;
         selfEnteredCallButton.setVisibility(View.GONE);
+        loadCallsButton.setVisibility(View.GONE);
         loadPartsButton.setVisibility(View.GONE);
         canAttachWorkMedia = false;
         canReturnParts = false;
@@ -459,6 +461,7 @@ public final class TechnicianSecureActivity extends Activity {
         notificationsButton.setVisibility(View.GONE);
         executor.execute(() -> {
             boolean canAdd = false;
+            boolean canViewAssigned = false;
             boolean canUpload = false;
             boolean canViewParts = false;
             boolean canReturn = false;
@@ -478,6 +481,7 @@ public final class TechnicianSecureActivity extends Activity {
                 // Fail closed: feature remains hidden when permission lookup fails.
             }
             try {
+                canViewAssigned = api.isModuleActionAllowed(profileSnapshot, "assigned_calls", "view");
                 canStart = api.isModuleActionAllowed(profileSnapshot, "assigned_calls", "edit");
             } catch (Exception ignored) {
                 // Fail closed: job start controls remain hidden.
@@ -527,6 +531,7 @@ public final class TechnicianSecureActivity extends Activity {
                 // Fail closed: upload controls remain hidden when permission lookup fails.
             }
             final boolean allowAdd = canAdd;
+            final boolean allowViewAssigned = canViewAssigned;
             final boolean allowUpload = canUpload;
             final boolean allowViewParts = canViewParts;
             final boolean allowReturn = canReturn;
@@ -544,6 +549,7 @@ public final class TechnicianSecureActivity extends Activity {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
                     selfEnteredCallButton.setVisibility(allowAdd ? View.VISIBLE : View.GONE);
+                    loadCallsButton.setVisibility(allowViewAssigned ? View.VISIBLE : View.GONE);
                     canAttachWorkMedia = allowUpload;
                     canReturnParts = allowReturn;
                     canStartCalls = allowStart;
