@@ -64,6 +64,12 @@ final class TechnicianPendingActionStore {
             } else next.put(existing);
         }
         if (!replaced) next.put(action);
+        if (next.length() > 50) {
+            throw new IllegalStateException("Offline queue is full. Connect to the internet and sync saved actions first.");
+        }
+        if (next.toString().getBytes(StandardCharsets.UTF_8).length > 512 * 1024) {
+            throw new IllegalStateException("Offline queue storage limit reached. Sync saved actions before adding more.");
+        }
         persist(next);
     }
 
