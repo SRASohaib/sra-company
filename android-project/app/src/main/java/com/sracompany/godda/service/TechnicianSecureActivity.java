@@ -219,6 +219,10 @@ public final class TechnicianSecureActivity extends Activity {
         }
         JSONObject profileSnapshot = selectedProfile;
         selfEnteredCallButton.setVisibility(View.GONE);
+        loadPartsButton.setVisibility(View.GONE);
+        canAttachWorkMedia = false;
+        canReturnParts = false;
+        canStartCalls = false;
         executor.execute(() -> {
             boolean canAdd = false;
             boolean canUpload = false;
