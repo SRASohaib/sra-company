@@ -44,5 +44,4 @@ jobs:
           arch: x86_64
           profile: pixel_2
           script: |
-            cd android-project
-            gradle connectedDebugAndroidTest --no-daemon
+            cd android-project && gradle connectedDebugAndroidTest --no-daemon
