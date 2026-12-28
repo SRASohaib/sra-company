@@ -12,6 +12,7 @@ import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -86,6 +87,10 @@ public final class TechnicianSecureActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Customer addresses, phone numbers, service details and session UI must
+        // not be exposed through screenshots or the recent-apps preview.
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE);
         buildScreen();
         try {
             api = new SupabaseTechnicianApi(getApplicationContext());
