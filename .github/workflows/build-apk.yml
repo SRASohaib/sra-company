@@ -28,7 +28,14 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android-project
+        env:
+          SRA_SUPABASE_URL: ${{ secrets.SRA_SUPABASE_URL }}
+          SRA_SUPABASE_ANON_KEY: ${{ secrets.SRA_SUPABASE_ANON_KEY }}
         run: |
+          if [ -z "$SRA_SUPABASE_URL" ] || [ -z "$SRA_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Configure SRA_SUPABASE_URL and SRA_SUPABASE_ANON_KEY repository secrets before building a usable APK."
+            exit 1
+          fi
           if [ -f "./gradlew" ]; then
             chmod +x gradlew
             ./gradlew assembleDebug --no-daemon
