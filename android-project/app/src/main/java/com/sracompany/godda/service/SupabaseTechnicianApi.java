@@ -57,6 +57,18 @@ public final class SupabaseTechnicianApi {
         return getAuthenticatedUser();
     }
 
+    /** Sends a Supabase Auth recovery email; the technician completes reset in the configured recovery web flow. */
+    public void sendPasswordRecovery(String email) throws Exception {
+        requireBackgroundThread();
+        String normalized = email == null ? "" : email.trim().toLowerCase();
+        if (normalized.isEmpty() || !normalized.contains("@")) {
+            throw new IllegalArgumentException("Enter the email address used for your technician account.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("email", normalized);
+        requestText("POST", "/auth/v1/recover", null, body);
+    }
+
     /** Returns the Auth user for the current encrypted session. */
     public JSONObject getAuthenticatedUser() throws Exception {
         requireBackgroundThread();
