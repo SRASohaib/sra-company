@@ -1,18 +1,21 @@
 package com.sracompany.godda.service;
 
 import android.content.Context;
+import android.net.Uri;
 import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -24,11 +27,13 @@ import java.nio.charset.StandardCharsets;
 public final class SupabaseTechnicianApi {
     private static final int CONNECT_TIMEOUT_MS = 12000;
     private static final int READ_TIMEOUT_MS = 18000;
+    private final Context appContext;
     private final String baseUrl;
     private final String anonKey;
     private final SecureSessionStore sessionStore;
 
     public SupabaseTechnicianApi(Context context) {
+        this.appContext = context.getApplicationContext();
         this.baseUrl = trimTrailingSlash(BuildConfig.SUPABASE_URL);
         this.anonKey = BuildConfig.SUPABASE_ANON_KEY;
         this.sessionStore = new SecureSessionStore(context.getApplicationContext());
@@ -123,6 +128,92 @@ public final class SupabaseTechnicianApi {
                 + "&technician_id=eq." + encode(technicianProfile.getString("id"))
                 + "&order=created_at.desc";
         return requestArray("GET", path, accessToken, null);
+    }
+
+    /** Uploads one customer-consented photo or short video to a private tenant/call path. */
+    public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
+                                      String caption, boolean customerConsent) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || call == null || fileUri == null || !customerConsent) {
+            throw new SecurityException("A valid call and explicit customer media consent are required.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        String userId = user.getString("id");
+        String businessId = technicianProfile.getString("business_id");
+        String technicianId = technicianProfile.getString("id");
+        String callId = call.getString("id");
+        if (!userId.equals(technicianProfile.optString("user_id"))
+                || !businessId.equals(call.optString("business_id"))
+                || !technicianId.equals(call.optString("technician_id"))) {
+            throw new SecurityException("Media can only be attached to a call assigned to this technician.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(businessId, "work_media", "create", token)) {
+            throw new SecurityException("Work media upload is disabled for this technician.");
+        }
+        String mime = appContext.getContentResolver().getType(fileUri);
+        if (mime == null || !(mime.startsWith("image/") || mime.startsWith("video/"))) {
+            throw new IllegalArgumentException("Choose a supported photo or video file.");
+        }
+        if (!(mime.equals("image/jpeg") || mime.equals("image/png") || mime.equals("image/webp")
+                || mime.equals("video/mp4") || mime.equals("video/quicktime"))) {
+            throw new IllegalArgumentException("Supported formats: JPG, PNG, WEBP, MP4 and MOV.");
+        }
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (InputStream input = appContext.getContentResolver().openInputStream(fileUri)) {
+            if (input == null) throw new IllegalStateException("Selected media could not be opened.");
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = input.read(chunk)) != -1) {
+                if (buffer.size() + read > 20 * 1024 * 1024) {
+                    throw new IllegalArgumentException("Media must be 20 MB or smaller.");
+                }
+                buffer.write(chunk, 0, read);
+            }
+        }
+        byte[] bytes = buffer.toByteArray();
+        if (bytes.length == 0) throw new IllegalArgumentException("Selected media file is empty.");
+        String extension = mime.equals("image/jpeg") ? ".jpg"
+                : mime.equals("image/png") ? ".png"
+                : mime.equals("image/webp") ? ".webp"
+                : mime.equals("video/quicktime") ? ".mov" : ".mp4";
+        String storagePath = businessId + "/" + callId + "/" + technicianId + "/" + UUID.randomUUID() + extension;
+        HttpURLConnection upload = (HttpURLConnection) new URL(baseUrl
+                + "/storage/v1/object/technician-work-media/" + storagePath).openConnection();
+        try {
+            upload.setRequestMethod("POST");
+            upload.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            upload.setReadTimeout(READ_TIMEOUT_MS);
+            upload.setDoOutput(true);
+            upload.setFixedLengthStreamingMode(bytes.length);
+            upload.setRequestProperty("apikey", anonKey);
+            upload.setRequestProperty("Authorization", "Bearer " + token);
+            upload.setRequestProperty("Content-Type", mime);
+            upload.setRequestProperty("x-upsert", "false");
+            try (OutputStream output = upload.getOutputStream()) { output.write(bytes); }
+            int status = upload.getResponseCode();
+            String response = readResponse(status >= 200 && status < 300
+                    ? upload.getInputStream() : upload.getErrorStream());
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("Media upload failed (" + status + "): " + safeError(response));
+            }
+        } finally {
+            upload.disconnect();
+        }
+        JSONObject metadata = new JSONObject();
+        metadata.put("p_business_id", businessId);
+        metadata.put("p_service_call_id", callId);
+        metadata.put("p_storage_path", storagePath);
+        metadata.put("p_media_type", mime.startsWith("image/") ? "photo" : "video");
+        metadata.put("p_caption", caption == null ? "" : caption);
+        metadata.put("p_customer_consent", true);
+        String registered = requestText("POST", "/rest/v1/rpc/technician_register_service_call_media",
+                token, metadata);
+        JSONObject result = new JSONObject();
+        result.put("storage_path", storagePath);
+        result.put("media_id", registered.replace("\"", "").trim());
+        result.put("media_type", mime.startsWith("image/") ? "photo" : "video");
+        return result;
     }
 
     /** Clears local credentials. Server-side access is additionally controlled by Auth and RLS. */
