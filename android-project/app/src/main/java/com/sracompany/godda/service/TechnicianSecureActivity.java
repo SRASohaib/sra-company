@@ -71,6 +71,8 @@ public final class TechnicianSecureActivity extends Activity {
     private String pendingCollectionRequestKey;
     private String pendingHelpdeskReplyTicketId;
     private String pendingHelpdeskReplyRequestKey;
+    private String pendingSelfCallRequestKey;
+    private String pendingJobReportRequestKey;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -1199,12 +1201,15 @@ public final class TechnicianSecureActivity extends Activity {
 
     private void submitSelfEnteredCall(JSONObject details) {
         JSONObject profileSnapshot = selectedProfile;
+        if (pendingSelfCallRequestKey == null) pendingSelfCallRequestKey = UUID.randomUUID().toString();
+        String requestKey = pendingSelfCallRequestKey;
         setBusy(true, "Submitting your service call securely…");
         executor.execute(() -> {
             try {
-                JSONObject result = api.createSelfEnteredCall(profileSnapshot, details);
+                JSONObject result = api.createSelfEnteredCall(profileSnapshot, details, requestKey);
                 String callNumber = result.optString("call_number", "Service call");
                 runOnUiThread(() -> {
+                    pendingSelfCallRequestKey = null;
                     setBusy(false, "Call " + callNumber + " submitted successfully.");
                     loadCalls();
                 });
@@ -1285,12 +1290,15 @@ public final class TechnicianSecureActivity extends Activity {
         if (selectedProfile == null) return;
         JSONObject profileSnapshot = selectedProfile;
         JSONObject callSnapshot = call;
+        if (pendingJobReportRequestKey == null) pendingJobReportRequestKey = UUID.randomUUID().toString();
+        String requestKey = pendingJobReportRequestKey;
         setBusy(true, "Submitting job report for Admin review…");
         executor.execute(() -> {
             try {
-                JSONObject result = api.submitJobReport(profileSnapshot, callSnapshot, details);
+                JSONObject result = api.submitJobReport(profileSnapshot, callSnapshot, details, requestKey);
                 String review = result.optString("review_status", "pending_review");
                 runOnUiThread(() -> {
+                    pendingJobReportRequestKey = null;
                     setBusy(false, "Job report submitted. Status: " + review.replace("_", " ")
                             + ". Admin approval is required before completion.");
                     loadCalls();
