@@ -230,6 +230,31 @@ public final class SupabaseTechnicianApi {
         return result == null ? "" : result.replace("\"", "").trim();
     }
 
+    /** Reports consumed quantity from the technician's own issued parts; Admin posts the finance ledger. */
+    public String reportConsumedPart(JSONObject technicianProfile, String issueId, double quantity,
+                                     String serviceCallId, String notes) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || issueId == null || issueId.trim().isEmpty() || quantity <= 0) {
+            throw new IllegalArgumentException("A valid part issue and consumed quantity are required.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        if (!user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "parts_rental_return", "create", token)) {
+            throw new SecurityException("Parts usage reporting is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_issue_id", issueId);
+        body.put("p_quantity", quantity);
+        body.put("p_service_call_id", serviceCallId == null || serviceCallId.isEmpty()
+                ? JSONObject.NULL : serviceCallId);
+        body.put("p_notes", notes == null ? "" : notes);
+        String result = requestText("POST", "/rest/v1/rpc/technician_report_consumed_part", token, body);
+        return result == null ? "" : result.replace("\"", "").trim();
+    }
+
     /** Uploads one customer-consented photo or short video to a private tenant/call path. */
     public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
                                       String caption, boolean customerConsent) throws Exception {
