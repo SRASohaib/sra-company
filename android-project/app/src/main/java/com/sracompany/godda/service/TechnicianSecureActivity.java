@@ -36,6 +36,7 @@ public final class TechnicianSecureActivity extends Activity {
     private Button loadCallsButton;
     private Button selfEnteredCallButton;
     private Button loadPartsButton;
+    private Button myEarningsButton;
     private Button signOutButton;
     private Spinner profileSpinner;
     private TextView statusText;
@@ -49,6 +50,8 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canReturnParts;
     private boolean canStartCalls;
     private boolean canSubmitJobReports;
+    private boolean canCollectPayments;
+    private boolean canViewEarnings;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -124,6 +127,12 @@ public final class TechnicianSecureActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         loadPartsButton.setVisibility(View.GONE);
         loadPartsButton.setOnClickListener(v -> loadMyParts());
+
+        myEarningsButton = new Button(this);
+        myEarningsButton.setText("My Earnings & Settlement");
+        root.addView(myEarningsButton);
+        myEarningsButton.setVisibility(View.GONE);
+        myEarningsButton.setOnClickListener(v -> loadMyEarnings());
 
         signOutButton = new Button(this);
         signOutButton.setText("Sign Out");
@@ -220,6 +229,9 @@ public final class TechnicianSecureActivity extends Activity {
         if (selectedProfile == null || api == null) {
             selfEnteredCallButton.setVisibility(View.GONE);
             canAttachWorkMedia = false;
+            canCollectPayments = false;
+            canViewEarnings = false;
+            myEarningsButton.setVisibility(View.GONE);
             return;
         }
         JSONObject profileSnapshot = selectedProfile;
@@ -229,6 +241,9 @@ public final class TechnicianSecureActivity extends Activity {
         canReturnParts = false;
         canStartCalls = false;
         canSubmitJobReports = false;
+        canCollectPayments = false;
+        canViewEarnings = false;
+        myEarningsButton.setVisibility(View.GONE);
         executor.execute(() -> {
             boolean canAdd = false;
             boolean canUpload = false;
@@ -236,6 +251,8 @@ public final class TechnicianSecureActivity extends Activity {
             boolean canReturn = false;
             boolean canStart = false;
             boolean canReport = false;
+            boolean canCollect = false;
+            boolean canEarnings = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
@@ -258,6 +275,16 @@ public final class TechnicianSecureActivity extends Activity {
                 // Fail closed: parts custody controls remain hidden or read-only.
             }
             try {
+                canCollect = api.isModuleActionAllowed(profileSnapshot, "payment_collection", "create");
+            } catch (Exception ignored) {
+                // Fail closed: collection controls remain hidden.
+            }
+            try {
+                canEarnings = api.isModuleActionAllowed(profileSnapshot, "earnings_ledger", "view");
+            } catch (Exception ignored) {
+                // Fail closed: earnings remain hidden.
+            }
+            try {
                 canUpload = api.isModuleActionAllowed(profileSnapshot, "work_media", "create");
             } catch (Exception ignored) {
                 // Fail closed: upload controls remain hidden when permission lookup fails.
@@ -268,6 +295,8 @@ public final class TechnicianSecureActivity extends Activity {
             final boolean allowReturn = canReturn;
             final boolean allowStart = canStart;
             final boolean allowReport = canReport;
+            final boolean allowCollect = canCollect;
+            final boolean allowEarnings = canEarnings;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
@@ -276,6 +305,9 @@ public final class TechnicianSecureActivity extends Activity {
                     canReturnParts = allowReturn;
                     canStartCalls = allowStart;
                     canSubmitJobReports = allowReport;
+                    canCollectPayments = allowCollect;
+                    canViewEarnings = allowEarnings;
+                    myEarningsButton.setVisibility(allowEarnings ? View.VISIBLE : View.GONE);
                     loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
@@ -457,6 +489,132 @@ public final class TechnicianSecureActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+
+    private void loadMyEarnings() {
+        if (selectedProfile == null || !canViewEarnings) return;
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Loading your earnings and settlement ledger…");
+        executor.execute(() -> {
+            try {
+                JSONArray entries = api.getOwnFinancialEntries(profileSnapshot);
+                runOnUiThread(() -> {
+                    renderEarnings(entries);
+                    setBusy(false, entries.length() + " financial entry/entries loaded.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Earnings unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+    private void renderEarnings(JSONArray entries) {
+        content.removeAllViews();
+        double technicianOwes = 0;
+        double businessOwes = 0;
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String type = entry.optString("entry_type");
+            double amount = entry.optDouble("amount", 0);
+            if ("technician_remittance".equals(type) || "technician_payout".equals(type)) amount = -amount;
+            String side = entry.optString("balance_side");
+            if ("technician_owes_business".equals(side)) technicianOwes += amount;
+            else if ("business_owes_technician".equals(side)) businessOwes += amount;
+        }
+        TextView summary = new TextView(this);
+        summary.setText("MY SETTLEMENT SUMMARY\nTechnician owes business: ₹"
+                + String.format(java.util.Locale.US, "%.2f", Math.max(0, technicianOwes))
+                + "\nBusiness owes technician: ₹"
+                + String.format(java.util.Locale.US, "%.2f", Math.max(0, businessOwes))
+                + "\nNet balance: " + (technicianOwes - businessOwes >= 0 ? "You owe business ₹" : "Business owes you ₹")
+                + String.format(java.util.Locale.US, "%.2f", Math.abs(technicianOwes - businessOwes)));
+        summary.setTextSize(16);
+        summary.setTextColor(0xff15304f);
+        summary.setPadding(16, 16, 16, 16);
+        content.addView(summary);
+        TextView heading = new TextView(this);
+        heading.setText("Transaction history (read-only)");
+        heading.setTextSize(15);
+        heading.setPadding(4, 16, 4, 8);
+        content.addView(heading);
+        if (entries.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No earnings or settlement entries have been posted yet.");
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry == null) continue;
+            String type = entry.optString("entry_type", "entry").replace("_", " ");
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(14, 12, 14, 12);
+            row.setBackgroundColor(0xfff1f5f9);
+            TextView details = new TextView(this);
+            details.setText(type.toUpperCase(java.util.Locale.ROOT)
+                    + "\n₹" + String.format(java.util.Locale.US, "%.2f", entry.optDouble("amount", 0))
+                    + " · " + entry.optString("balance_side", "").replace("_", " ")
+                    + "\n" + entry.optString("created_at", "")
+                    + (entry.optString("payment_method").isEmpty() ? "" : "\nMethod: " + entry.optString("payment_method"))
+                    + (entry.optString("payment_reference").isEmpty() ? "" : " · Ref: " + entry.optString("payment_reference"))
+                    + (entry.optString("notes").isEmpty() ? "" : "\n" + entry.optString("notes")));
+            details.setTextSize(13);
+            details.setTextColor(0xff203247);
+            row.addView(details);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = 8;
+            content.addView(row, params);
+        }
+    }
+
+    private void showCustomerCollectionForm(JSONObject call) {
+        if (selectedProfile == null || !canCollectPayments || !"completed".equals(call.optString("status"))) return;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        EditText amount = formField(form, "Amount actually received from customer (₹)", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        Spinner method = new Spinner(this);
+        String[] methods = {"cash", "upi", "bank_transfer", "cheque", "other"};
+        method.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Cash", "UPI", "Bank transfer", "Cheque", "Other"}));
+        form.addView(method);
+        EditText reference = formField(form, "UPI / transaction reference (optional)", InputType.TYPE_CLASS_TEXT);
+        EditText notes = formField(form, "Notes (optional)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        new AlertDialog.Builder(this)
+                .setTitle("Customer collection — " + call.optString("call_number", "Service Call"))
+                .setMessage("Only enter money you actually received. This is reported to the Business Admin for reconciliation; it does not mean the business has received the cash.")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit collection", (dialog, which) -> {
+                    try {
+                        double value = Double.parseDouble(fieldValue(amount));
+                        if (value <= 0) throw new NumberFormatException();
+                        JSONObject profileSnapshot = selectedProfile;
+                        JSONObject callSnapshot = call;
+                        String paymentMethod = methods[method.getSelectedItemPosition()];
+                        String paymentReference = fieldValue(reference);
+                        String noteValue = fieldValue(notes);
+                        setBusy(true, "Submitting customer collection for Admin reconciliation…");
+                        executor.execute(() -> {
+                            try {
+                                api.recordCustomerCollection(profileSnapshot, callSnapshot, value,
+                                        paymentMethod, paymentReference, noteValue);
+                                runOnUiThread(() -> {
+                                    setBusy(false, "Customer collection reported. Business Admin must reconcile the amount.");
+                                    loadCalls();
+                                });
+                            } catch (Exception error) {
+                                runOnUiThread(() -> setBusy(false, "Collection could not be recorded: " + safeMessage(error)));
+                            }
+                        });
+                    } catch (Exception invalid) {
+                        statusText.setText("Enter a valid amount greater than zero.");
+                    }
+                }).show();
     }
 
     private void loadCalls() {
@@ -748,6 +906,13 @@ public final class TechnicianSecureActivity extends Activity {
                 rejected.setTextSize(13);
                 card.addView(rejected);
             }
+            if (canCollectPayments && "completed".equals(callStatus)) {
+                Button collect = new Button(this);
+                collect.setText("Record Customer Payment Received");
+                collect.setOnClickListener(v -> showCustomerCollectionForm(call));
+                card.addView(collect);
+            }
+
             if (canStartCalls && ("pending".equals(callStatus) || "assigned".equals(callStatus))) {
                 Button start = new Button(this);
                 start.setText("Start Job");
@@ -840,6 +1005,9 @@ public final class TechnicianSecureActivity extends Activity {
                 loadCallsButton.setVisibility(View.GONE);
                 selfEnteredCallButton.setVisibility(View.GONE);
                 loadPartsButton.setVisibility(View.GONE);
+                myEarningsButton.setVisibility(View.GONE);
+                canCollectPayments = false;
+                canViewEarnings = false;
                 canAttachWorkMedia = false;
                 canReturnParts = false;
                 canStartCalls = false;
@@ -857,6 +1025,7 @@ public final class TechnicianSecureActivity extends Activity {
         loadCallsButton.setEnabled(!busy);
         selfEnteredCallButton.setEnabled(!busy);
         loadPartsButton.setEnabled(!busy);
+        myEarningsButton.setEnabled(!busy);
         signOutButton.setEnabled(!busy);
     }
 
