@@ -38,6 +38,8 @@ public final class TechnicianSecureActivity extends Activity {
     private Button selfEnteredCallButton;
     private Button loadPartsButton;
     private Button myEarningsButton;
+    private Button helpdeskButton;
+    private Button notificationsButton;
     private Button signOutButton;
     private Spinner profileSpinner;
     private TextView statusText;
@@ -53,6 +55,10 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canSubmitJobReports;
     private boolean canCollectPayments;
     private boolean canViewEarnings;
+    private boolean canViewHelpdesk;
+    private boolean canCreateHelpdesk;
+    private boolean canViewNotifications;
+    private boolean canMarkNotificationsRead;
     private String pendingCollectionCallId;
     private String pendingCollectionRequestKey;
     private static final int REQUEST_WORK_MEDIA = 4207;
@@ -136,6 +142,18 @@ public final class TechnicianSecureActivity extends Activity {
         root.addView(myEarningsButton);
         myEarningsButton.setVisibility(View.GONE);
         myEarningsButton.setOnClickListener(v -> loadMyEarnings());
+
+        helpdeskButton = new Button(this);
+        helpdeskButton.setText("Helpdesk — My Tickets");
+        root.addView(helpdeskButton);
+        helpdeskButton.setVisibility(View.GONE);
+        helpdeskButton.setOnClickListener(v -> loadHelpdesk());
+
+        notificationsButton = new Button(this);
+        notificationsButton.setText("Notifications");
+        root.addView(notificationsButton);
+        notificationsButton.setVisibility(View.GONE);
+        notificationsButton.setOnClickListener(v -> loadNotifications());
 
         signOutButton = new Button(this);
         signOutButton.setText("Sign Out");
@@ -234,7 +252,13 @@ public final class TechnicianSecureActivity extends Activity {
             canAttachWorkMedia = false;
             canCollectPayments = false;
             canViewEarnings = false;
+            canViewHelpdesk = false;
+            canCreateHelpdesk = false;
+            canViewNotifications = false;
+            canMarkNotificationsRead = false;
             myEarningsButton.setVisibility(View.GONE);
+            helpdeskButton.setVisibility(View.GONE);
+            notificationsButton.setVisibility(View.GONE);
             return;
         }
         JSONObject profileSnapshot = selectedProfile;
@@ -246,7 +270,13 @@ public final class TechnicianSecureActivity extends Activity {
         canSubmitJobReports = false;
         canCollectPayments = false;
         canViewEarnings = false;
+        canViewHelpdesk = false;
+        canCreateHelpdesk = false;
+        canViewNotifications = false;
+        canMarkNotificationsRead = false;
         myEarningsButton.setVisibility(View.GONE);
+        helpdeskButton.setVisibility(View.GONE);
+        notificationsButton.setVisibility(View.GONE);
         executor.execute(() -> {
             boolean canAdd = false;
             boolean canUpload = false;
@@ -256,6 +286,10 @@ public final class TechnicianSecureActivity extends Activity {
             boolean canReport = false;
             boolean canCollect = false;
             boolean canEarnings = false;
+            boolean canHelpdeskView = false;
+            boolean canHelpdeskCreate = false;
+            boolean canNotificationsView = false;
+            boolean canNotificationsEdit = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
@@ -288,6 +322,18 @@ public final class TechnicianSecureActivity extends Activity {
                 // Fail closed: earnings remain hidden.
             }
             try {
+                canHelpdeskView = api.isModuleActionAllowed(profileSnapshot, "helpdesk", "view");
+                canHelpdeskCreate = api.isModuleActionAllowed(profileSnapshot, "helpdesk", "create");
+            } catch (Exception ignored) {
+                // Fail closed: Helpdesk remains hidden.
+            }
+            try {
+                canNotificationsView = api.isModuleActionAllowed(profileSnapshot, "notifications", "view");
+                canNotificationsEdit = api.isModuleActionAllowed(profileSnapshot, "notifications", "edit");
+            } catch (Exception ignored) {
+                // Fail closed: Notifications remain hidden.
+            }
+            try {
                 canUpload = api.isModuleActionAllowed(profileSnapshot, "work_media", "create");
             } catch (Exception ignored) {
                 // Fail closed: upload controls remain hidden when permission lookup fails.
@@ -300,6 +346,10 @@ public final class TechnicianSecureActivity extends Activity {
             final boolean allowReport = canReport;
             final boolean allowCollect = canCollect;
             final boolean allowEarnings = canEarnings;
+            final boolean allowHelpdeskView = canHelpdeskView;
+            final boolean allowHelpdeskCreate = canHelpdeskCreate;
+            final boolean allowNotificationsView = canNotificationsView;
+            final boolean allowNotificationsEdit = canNotificationsEdit;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
@@ -311,6 +361,12 @@ public final class TechnicianSecureActivity extends Activity {
                     canCollectPayments = allowCollect;
                     canViewEarnings = allowEarnings;
                     myEarningsButton.setVisibility(allowEarnings ? View.VISIBLE : View.GONE);
+                    canViewHelpdesk = allowHelpdeskView;
+                    canCreateHelpdesk = allowHelpdeskCreate;
+                    canViewNotifications = allowNotificationsView;
+                    canMarkNotificationsRead = allowNotificationsEdit;
+                    helpdeskButton.setVisibility(allowHelpdeskView || allowHelpdeskCreate ? View.VISIBLE : View.GONE);
+                    notificationsButton.setVisibility(allowNotificationsView ? View.VISIBLE : View.GONE);
                     loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
@@ -625,6 +681,215 @@ public final class TechnicianSecureActivity extends Activity {
                         statusText.setText("Enter a valid amount greater than zero.");
                     }
                 }).show();
+    }
+
+
+    private void loadHelpdesk() {
+        if (selectedProfile == null || !canViewHelpdesk) {
+            if (canCreateHelpdesk) showCreateHelpdeskTicketForm();
+            return;
+        }
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Loading your helpdesk tickets…");
+        executor.execute(() -> {
+            try {
+                JSONArray tickets = api.getOwnHelpdeskTickets(profileSnapshot);
+                runOnUiThread(() -> {
+                    renderHelpdesk(tickets);
+                    setBusy(false, tickets.length() + " helpdesk ticket(s) loaded.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Helpdesk unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+    private void renderHelpdesk(JSONArray tickets) {
+        content.removeAllViews();
+        if (canCreateHelpdesk) {
+            Button create = new Button(this);
+            create.setText("＋ Create Helpdesk Ticket");
+            create.setOnClickListener(v -> showCreateHelpdeskTicketForm());
+            content.addView(create);
+        }
+        if (tickets.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No helpdesk tickets yet.");
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < tickets.length(); i++) {
+            JSONObject ticket = tickets.optJSONObject(i);
+            if (ticket == null) continue;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(14, 12, 14, 12);
+            card.setBackgroundColor(0xfff1f5f9);
+            TextView details = new TextView(this);
+            details.setText(ticket.optString("ticket_code") + " · " + ticket.optString("status").toUpperCase(java.util.Locale.ROOT)
+                    + "\\n" + ticket.optString("subject")
+                    + "\\nCategory: " + ticket.optString("category") + " · Priority: " + ticket.optString("priority")
+                    + "\\n" + ticket.optString("description")
+                    + "\\nUpdated: " + ticket.optString("updated_at"));
+            details.setTextSize(14);
+            details.setTextColor(0xff203247);
+            card.addView(details);
+            if (canCreateHelpdesk && !"closed".equals(ticket.optString("status"))) {
+                Button reply = new Button(this);
+                reply.setText("Add Reply / Update");
+                reply.setOnClickListener(v -> showHelpdeskReplyForm(ticket));
+                card.addView(reply);
+            }
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = 10;
+            content.addView(card, params);
+        }
+    }
+
+    private void showCreateHelpdeskTicketForm() {
+        if (selectedProfile == null || !canCreateHelpdesk) return;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        EditText subject = formField(form, "Ticket subject", InputType.TYPE_CLASS_TEXT);
+        EditText description = formField(form, "Describe the issue (minimum 10 characters)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        Spinner category = new Spinner(this);
+        String[] categories = {"general","app_access","service_call","parts","payment","account","technical_issue","other"};
+        category.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"General","App access","Service call","Parts","Payment","Account","Technical issue","Other"}));
+        form.addView(category);
+        Spinner priority = new Spinner(this);
+        String[] priorities = {"low","normal","high","urgent"};
+        priority.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Low","Normal","High","Urgent"}));
+        form.addView(priority);
+        new AlertDialog.Builder(this)
+                .setTitle("Create Helpdesk Ticket")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit", (dialog, which) -> {
+                    String subjectValue = fieldValue(subject);
+                    String descriptionValue = fieldValue(description);
+                    if (subjectValue.length() < 4 || descriptionValue.length() < 10) {
+                        statusText.setText("Enter a subject and a clear description.");
+                        return;
+                    }
+                    JSONObject profileSnapshot = selectedProfile;
+                    setBusy(true, "Creating helpdesk ticket…");
+                    executor.execute(() -> {
+                        try {
+                            JSONObject result = api.createHelpdeskTicket(profileSnapshot, subjectValue, descriptionValue,
+                                    categories[category.getSelectedItemPosition()], priorities[priority.getSelectedItemPosition()], null);
+                            runOnUiThread(() -> {
+                                setBusy(false, "Ticket " + result.optString("ticket_code") + " created.");
+                                loadHelpdesk();
+                            });
+                        } catch (Exception error) {
+                            runOnUiThread(() -> setBusy(false, "Ticket could not be created: " + safeMessage(error)));
+                        }
+                    });
+                }).show();
+    }
+
+    private void showHelpdeskReplyForm(JSONObject ticket) {
+        EditText message = new EditText(this);
+        message.setHint("Your reply or additional information");
+        message.setMinLines(3);
+        new AlertDialog.Builder(this)
+                .setTitle("Reply — " + ticket.optString("ticket_code"))
+                .setView(message)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Send Reply", (dialog, which) -> {
+                    String value = fieldValue(message);
+                    if (value.isEmpty()) {
+                        statusText.setText("Reply cannot be empty.");
+                        return;
+                    }
+                    JSONObject profileSnapshot = selectedProfile;
+                    setBusy(true, "Sending helpdesk reply…");
+                    executor.execute(() -> {
+                        try {
+                            api.addHelpdeskReply(profileSnapshot, ticket.getString("id"), value);
+                            runOnUiThread(() -> {
+                                setBusy(false, "Reply sent.");
+                                loadHelpdesk();
+                            });
+                        } catch (Exception error) {
+                            runOnUiThread(() -> setBusy(false, "Reply could not be sent: " + safeMessage(error)));
+                        }
+                    });
+                }).show();
+    }
+
+    private void loadNotifications() {
+        if (selectedProfile == null || !canViewNotifications) return;
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Loading notifications…");
+        executor.execute(() -> {
+            try {
+                JSONArray notifications = api.getOwnNotifications(profileSnapshot);
+                runOnUiThread(() -> {
+                    renderNotifications(notifications);
+                    int unread = 0;
+                    for (int i = 0; i < notifications.length(); i++) {
+                        if (!notifications.optJSONObject(i).optBoolean("is_read", false)) unread++;
+                    }
+                    setBusy(false, notifications.length() + " notification(s), " + unread + " unread.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Notifications unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+    private void renderNotifications(JSONArray notifications) {
+        content.removeAllViews();
+        if (notifications.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("You have no notifications.");
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < notifications.length(); i++) {
+            JSONObject item = notifications.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(14, 12, 14, 12);
+            card.setBackgroundColor(item.optBoolean("is_read", false) ? 0xfff1f5f9 : 0xffe7f0fb);
+            TextView details = new TextView(this);
+            details.setText((item.optBoolean("is_read", false) ? "" : "● UNREAD\\n")
+                    + item.optString("title") + "\\n" + item.optString("body")
+                    + "\\n" + item.optString("created_at"));
+            details.setTextSize(14);
+            details.setTextColor(0xff203247);
+            card.addView(details);
+            if (!item.optBoolean("is_read", false) && canMarkNotificationsRead) {
+                Button markRead = new Button(this);
+                markRead.setText("Mark as read");
+                markRead.setOnClickListener(v -> {
+                    JSONObject profileSnapshot = selectedProfile;
+                    setBusy(true, "Updating notification…");
+                    executor.execute(() -> {
+                        try {
+                            api.markNotificationRead(profileSnapshot, item.getString("id"));
+                            runOnUiThread(() -> {
+                                setBusy(false, "Notification marked as read.");
+                                loadNotifications();
+                            });
+                        } catch (Exception error) {
+                            runOnUiThread(() -> setBusy(false, "Could not update notification: " + safeMessage(error)));
+                        }
+                    });
+                });
+                card.addView(markRead);
+            }
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = 10;
+            content.addView(card, params);
+        }
     }
 
     private void loadCalls() {
@@ -1016,6 +1281,12 @@ public final class TechnicianSecureActivity extends Activity {
                 selfEnteredCallButton.setVisibility(View.GONE);
                 loadPartsButton.setVisibility(View.GONE);
                 myEarningsButton.setVisibility(View.GONE);
+                helpdeskButton.setVisibility(View.GONE);
+                notificationsButton.setVisibility(View.GONE);
+                canViewHelpdesk = false;
+                canCreateHelpdesk = false;
+                canViewNotifications = false;
+                canMarkNotificationsRead = false;
                 canCollectPayments = false;
                 canViewEarnings = false;
                 canAttachWorkMedia = false;
@@ -1036,6 +1307,8 @@ public final class TechnicianSecureActivity extends Activity {
         selfEnteredCallButton.setEnabled(!busy);
         loadPartsButton.setEnabled(!busy);
         myEarningsButton.setEnabled(!busy);
+        helpdeskButton.setEnabled(!busy);
+        notificationsButton.setEnabled(!busy);
         signOutButton.setEnabled(!busy);
     }
 
