@@ -2,6 +2,8 @@ package com.sracompany.godda.service;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,7 +21,10 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -40,6 +45,7 @@ public final class TechnicianSecureActivity extends Activity {
     private Button myEarningsButton;
     private Button helpdeskButton;
     private Button notificationsButton;
+    private Button followupsButton;
     private Button signOutButton;
     private Spinner profileSpinner;
     private TextView statusText;
@@ -59,6 +65,8 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canCreateHelpdesk;
     private boolean canViewNotifications;
     private boolean canMarkNotificationsRead;
+    private boolean canViewFollowups;
+    private boolean canCreateFollowups;
     private String pendingCollectionCallId;
     private String pendingCollectionRequestKey;
     private String pendingHelpdeskReplyTicketId;
@@ -156,6 +164,12 @@ public final class TechnicianSecureActivity extends Activity {
         root.addView(notificationsButton);
         notificationsButton.setVisibility(View.GONE);
         notificationsButton.setOnClickListener(v -> loadNotifications());
+
+        followupsButton = new Button(this);
+        followupsButton.setText("Call Follow-up Requests");
+        root.addView(followupsButton);
+        followupsButton.setVisibility(View.GONE);
+        followupsButton.setOnClickListener(v -> loadCallFollowups());
 
         signOutButton = new Button(this);
         signOutButton.setText("Sign Out");
@@ -258,7 +272,10 @@ public final class TechnicianSecureActivity extends Activity {
             canCreateHelpdesk = false;
             canViewNotifications = false;
             canMarkNotificationsRead = false;
+            canViewFollowups = false;
+            canCreateFollowups = false;
             myEarningsButton.setVisibility(View.GONE);
+            followupsButton.setVisibility(View.GONE);
             helpdeskButton.setVisibility(View.GONE);
             notificationsButton.setVisibility(View.GONE);
             return;
@@ -276,7 +293,10 @@ public final class TechnicianSecureActivity extends Activity {
         canCreateHelpdesk = false;
         canViewNotifications = false;
         canMarkNotificationsRead = false;
+        canViewFollowups = false;
+        canCreateFollowups = false;
         myEarningsButton.setVisibility(View.GONE);
+        followupsButton.setVisibility(View.GONE);
         helpdeskButton.setVisibility(View.GONE);
         notificationsButton.setVisibility(View.GONE);
         executor.execute(() -> {
@@ -292,6 +312,8 @@ public final class TechnicianSecureActivity extends Activity {
             boolean canHelpdeskCreate = false;
             boolean canNotificationsView = false;
             boolean canNotificationsEdit = false;
+            boolean canFollowupView = false;
+            boolean canFollowupCreate = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
@@ -336,6 +358,12 @@ public final class TechnicianSecureActivity extends Activity {
                 // Fail closed: Notifications remain hidden.
             }
             try {
+                canFollowupView = api.isModuleActionAllowed(profileSnapshot, "call_followup", "view");
+                canFollowupCreate = api.isModuleActionAllowed(profileSnapshot, "call_followup", "create");
+            } catch (Exception ignored) {
+                // Fail closed: follow-up requests remain hidden.
+            }
+            try {
                 canUpload = api.isModuleActionAllowed(profileSnapshot, "work_media", "create");
             } catch (Exception ignored) {
                 // Fail closed: upload controls remain hidden when permission lookup fails.
@@ -352,6 +380,8 @@ public final class TechnicianSecureActivity extends Activity {
             final boolean allowHelpdeskCreate = canHelpdeskCreate;
             final boolean allowNotificationsView = canNotificationsView;
             final boolean allowNotificationsEdit = canNotificationsEdit;
+            final boolean allowFollowupView = canFollowupView;
+            final boolean allowFollowupCreate = canFollowupCreate;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
@@ -369,6 +399,9 @@ public final class TechnicianSecureActivity extends Activity {
                     canMarkNotificationsRead = allowNotificationsEdit;
                     helpdeskButton.setVisibility(allowHelpdeskView || allowHelpdeskCreate ? View.VISIBLE : View.GONE);
                     notificationsButton.setVisibility(allowNotificationsView ? View.VISIBLE : View.GONE);
+                    canViewFollowups = allowFollowupView;
+                    canCreateFollowups = allowFollowupCreate;
+                    followupsButton.setVisibility(allowFollowupView || allowFollowupCreate ? View.VISIBLE : View.GONE);
                     loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
@@ -902,6 +935,124 @@ public final class TechnicianSecureActivity extends Activity {
         }
     }
 
+
+    private void loadCallFollowups() {
+        if (selectedProfile == null || !canViewFollowups) {
+            if (canCreateFollowups) statusText.setText("Open an assigned service call to request a customer follow-up.");
+            return;
+        }
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Loading your call follow-up requests…");
+        executor.execute(() -> {
+            try {
+                JSONArray requests = api.getOwnCallFollowups(profileSnapshot);
+                runOnUiThread(() -> {
+                    renderCallFollowups(requests);
+                    setBusy(false, requests.length() + " follow-up request(s) loaded.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Follow-up history unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+    private void renderCallFollowups(JSONArray requests) {
+        content.removeAllViews();
+        if (requests.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No follow-up requests yet. Open an assigned call to request one.");
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < requests.length(); i++) {
+            JSONObject item = requests.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(14, 12, 14, 12);
+            card.setBackgroundColor(0xfff1f5f9);
+            TextView details = new TextView(this);
+            details.setText("Follow-up · " + item.optString("status").toUpperCase(Locale.ROOT)
+                    + "\\nRequested for: " + item.optString("requested_for")
+                    + "\\nReason: " + item.optString("reason")
+                    + (item.optString("admin_notes").isEmpty() ? "" : "\\nAdmin: " + item.optString("admin_notes"))
+                    + "\\nSubmitted: " + item.optString("created_at"));
+            details.setTextSize(14);
+            details.setTextColor(0xff203247);
+            card.addView(details);
+            content.addView(card);
+        }
+    }
+
+    private void showCallFollowupForm(JSONObject call) {
+        if (selectedProfile == null || !canCreateFollowups) return;
+        Calendar calendar = Calendar.getInstance();
+        calendar.add(Calendar.DAY_OF_MONTH, 1);
+        calendar.set(Calendar.HOUR_OF_DAY, 10);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        TextView selectedDate = new TextView(this);
+        selectedDate.setTextSize(14);
+        selectedDate.setPadding(0, 12, 0, 12);
+        Runnable updateDate = () -> selectedDate.setText("Requested visit: "
+                + new SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(calendar.getTime()));
+        updateDate.run();
+        Button chooseDate = new Button(this);
+        chooseDate.setText("Choose follow-up date and time");
+        chooseDate.setOnClickListener(v -> new DatePickerDialog(this,
+                (view, year, month, day) -> {
+                    calendar.set(Calendar.YEAR, year);
+                    calendar.set(Calendar.MONTH, month);
+                    calendar.set(Calendar.DAY_OF_MONTH, day);
+                    new TimePickerDialog(this, (timeView, hour, minute) -> {
+                        calendar.set(Calendar.HOUR_OF_DAY, hour);
+                        calendar.set(Calendar.MINUTE, minute);
+                        updateDate.run();
+                    }, calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), false).show();
+                }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show());
+        EditText reason = new EditText(this);
+        reason.setHint("Why is another visit needed? (minimum 5 characters)");
+        reason.setMinLines(3);
+        CheckBox customerConfirmed = new CheckBox(this);
+        customerConfirmed.setText("Customer agreed to the proposed follow-up visit");
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        form.addView(selectedDate);
+        form.addView(chooseDate);
+        form.addView(reason);
+        form.addView(customerConfirmed);
+        new AlertDialog.Builder(this)
+                .setTitle("Request Customer Follow-up")
+                .setMessage("Your request goes to Business Admin for approval. It does not automatically schedule or assign another visit.")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit request", (dialog, which) -> {
+                    String reasonValue = fieldValue(reason);
+                    if (reasonValue.length() < 5 || calendar.getTimeInMillis() <= System.currentTimeMillis()) {
+                        statusText.setText("Enter a reason and a future follow-up date.");
+                        return;
+                    }
+                    String requestedFor = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(calendar.getTime());
+                    String requestKey = UUID.randomUUID().toString();
+                    JSONObject profileSnapshot = selectedProfile;
+                    setBusy(true, "Submitting follow-up request…");
+                    executor.execute(() -> {
+                        try {
+                            JSONObject result = api.requestCallFollowup(profileSnapshot, call.getString("id"),
+                                    requestedFor, reasonValue, customerConfirmed.isChecked(), requestKey);
+                            runOnUiThread(() -> {
+                                setBusy(false, "Follow-up request submitted: " + result.optString("status", "pending review")
+                                        + ". Admin approval is required.");
+                                if (canViewFollowups) loadCallFollowups();
+                            });
+                        } catch (Exception error) {
+                            runOnUiThread(() -> setBusy(false, "Follow-up request failed: " + safeMessage(error)));
+                        }
+                    });
+                }).show();
+    }
+
     private void loadCalls() {
         if (selectedProfile == null) {
             statusText.setText("Select a technician business profile first.");
@@ -1191,6 +1342,13 @@ public final class TechnicianSecureActivity extends Activity {
                 rejected.setTextSize(13);
                 card.addView(rejected);
             }
+            if (canCreateFollowups && ("assigned".equals(callStatus) || "pending".equals(callStatus) || "in_progress".equals(callStatus))) {
+                Button followup = new Button(this);
+                followup.setText("Request Customer Follow-up");
+                followup.setOnClickListener(v -> showCallFollowupForm(call));
+                card.addView(followup);
+            }
+
             if (canCollectPayments && "completed".equals(callStatus)) {
                 Button collect = new Button(this);
                 collect.setText("Record Customer Payment Received");
@@ -1293,6 +1451,9 @@ public final class TechnicianSecureActivity extends Activity {
                 myEarningsButton.setVisibility(View.GONE);
                 helpdeskButton.setVisibility(View.GONE);
                 notificationsButton.setVisibility(View.GONE);
+                followupsButton.setVisibility(View.GONE);
+                canViewFollowups = false;
+                canCreateFollowups = false;
                 canViewHelpdesk = false;
                 canCreateHelpdesk = false;
                 canViewNotifications = false;
@@ -1319,6 +1480,7 @@ public final class TechnicianSecureActivity extends Activity {
         myEarningsButton.setEnabled(!busy);
         helpdeskButton.setEnabled(!busy);
         notificationsButton.setEnabled(!busy);
+        followupsButton.setEnabled(!busy);
         signOutButton.setEnabled(!busy);
     }
 
