@@ -352,6 +352,17 @@ public final class TechnicianSecureActivity extends Activity {
                         api.createSelfEnteredCall(profileSnapshot, details, key);
                     } else if ("job_report".equals(type) && call != null) {
                         api.submitJobReport(profileSnapshot, call, details, key);
+                    } else if ("collection".equals(type) && call != null) {
+                        api.recordCustomerCollection(profileSnapshot, call, details.getDouble("amount"),
+                                details.getString("payment_method"), details.optString("payment_reference"),
+                                key, details.optString("notes"));
+                    } else if ("helpdesk_reply".equals(type)) {
+                        api.addHelpdeskReply(profileSnapshot, details.getString("ticket_id"),
+                                details.getString("message"), key);
+                    } else if ("followup".equals(type) && call != null) {
+                        api.requestCallFollowup(profileSnapshot, call.getString("id"),
+                                details.getString("requested_for"), details.optString("reason"),
+                                details.optBoolean("customer_confirmed"), key);
                     } else {
                         waiting++;
                         continue;
@@ -808,11 +819,20 @@ public final class TechnicianSecureActivity extends Activity {
                             pendingCollectionRequestKey = UUID.randomUUID().toString();
                         }
                         String requestKey = pendingCollectionRequestKey;
-                        setBusy(true, "Submitting customer collection for Admin reconciliation…");
+                        setBusy(true, "Saving collection securely for Admin reconciliation…");
                         executor.execute(() -> {
+                            String queueId = "collection:" + requestKey;
                             try {
+                                JSONObject queuedDetails = new JSONObject();
+                                queuedDetails.put("amount", value);
+                                queuedDetails.put("payment_method", paymentMethod);
+                                queuedDetails.put("payment_reference", paymentReference);
+                                queuedDetails.put("notes", noteValue);
+                                pendingActionStore.save(queuedAction(queueId, "collection", profileSnapshot,
+                                        queuedDetails, callSnapshot, requestKey));
                                 api.recordCustomerCollection(profileSnapshot, callSnapshot, value,
                                         paymentMethod, paymentReference, requestKey, noteValue);
+                                pendingActionStore.remove(queueId);
                                 runOnUiThread(() -> {
                                     pendingCollectionCallId = null;
                                     pendingCollectionRequestKey = null;
@@ -820,7 +840,7 @@ public final class TechnicianSecureActivity extends Activity {
                                     loadCalls();
                                 });
                             } catch (Exception error) {
-                                runOnUiThread(() -> setBusy(false, "Collection could not be recorded: " + safeMessage(error)));
+                                runOnUiThread(() -> setBusy(false, "Collection is saved encrypted and will retry with the same request ID when online. " + safeMessage(error)));
                             }
                         });
                     } catch (Exception invalid) {
@@ -959,10 +979,17 @@ public final class TechnicianSecureActivity extends Activity {
                         pendingHelpdeskReplyRequestKey = UUID.randomUUID().toString();
                     }
                     String requestKey = pendingHelpdeskReplyRequestKey;
-                    setBusy(true, "Sending helpdesk reply…");
+                    setBusy(true, "Saving helpdesk reply securely…");
                     executor.execute(() -> {
+                        String queueId = "helpdesk_reply:" + requestKey;
                         try {
+                            JSONObject replyDetails = new JSONObject();
+                            replyDetails.put("ticket_id", ticketId);
+                            replyDetails.put("message", value);
+                            pendingActionStore.save(queuedAction(queueId, "helpdesk_reply", profileSnapshot,
+                                    replyDetails, null, requestKey));
                             api.addHelpdeskReply(profileSnapshot, ticketId, value, requestKey);
+                            pendingActionStore.remove(queueId);
                             runOnUiThread(() -> {
                                 pendingHelpdeskReplyTicketId = null;
                                 pendingHelpdeskReplyRequestKey = null;
@@ -970,7 +997,7 @@ public final class TechnicianSecureActivity extends Activity {
                                 loadHelpdesk();
                             });
                         } catch (Exception error) {
-                            runOnUiThread(() -> setBusy(false, "Reply could not be sent: " + safeMessage(error)));
+                            runOnUiThread(() -> setBusy(false, "Reply is saved encrypted and will retry with the same request ID when online. " + safeMessage(error)));
                         }
                     });
                 }).show();
@@ -1148,18 +1175,27 @@ public final class TechnicianSecureActivity extends Activity {
                     String requestKey = UUID.randomUUID().toString();
                     boolean customerAccepted = customerConfirmed.isChecked();
                     JSONObject profileSnapshot = selectedProfile;
-                    setBusy(true, "Submitting follow-up request…");
+                    JSONObject callSnapshot = call;
+                    setBusy(true, "Saving follow-up request securely…");
                     executor.execute(() -> {
+                        String queueId = "followup:" + requestKey;
                         try {
-                            JSONObject result = api.requestCallFollowup(profileSnapshot, call.getString("id"),
+                            JSONObject followupDetails = new JSONObject();
+                            followupDetails.put("requested_for", requestedFor);
+                            followupDetails.put("reason", reasonValue);
+                            followupDetails.put("customer_confirmed", customerAccepted);
+                            pendingActionStore.save(queuedAction(queueId, "followup", profileSnapshot,
+                                    followupDetails, callSnapshot, requestKey));
+                            JSONObject result = api.requestCallFollowup(profileSnapshot, callSnapshot.getString("id"),
                                     requestedFor, reasonValue, customerAccepted, requestKey);
+                            pendingActionStore.remove(queueId);
                             runOnUiThread(() -> {
                                 setBusy(false, "Follow-up request submitted: " + result.optString("status", "pending review")
                                         + ". Admin approval is required.");
                                 if (canViewFollowups) loadCallFollowups();
                             });
                         } catch (Exception error) {
-                            runOnUiThread(() -> setBusy(false, "Follow-up request failed: " + safeMessage(error)));
+                            runOnUiThread(() -> setBusy(false, "Follow-up request is saved encrypted and will retry with the same request ID when online. " + safeMessage(error)));
                         }
                     });
                 }).show();
