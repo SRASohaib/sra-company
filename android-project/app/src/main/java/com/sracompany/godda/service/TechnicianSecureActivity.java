@@ -43,6 +43,7 @@ public final class TechnicianSecureActivity extends Activity {
     private JSONArray profiles = new JSONArray();
     private JSONObject selectedProfile;
     private JSONObject pendingMediaCall;
+    private JSONObject latestJobReportsByCall = new JSONObject();
     private boolean pendingCustomerConsent;
     private boolean canAttachWorkMedia;
     private boolean canReturnParts;
@@ -468,9 +469,28 @@ public final class TechnicianSecureActivity extends Activity {
         executor.execute(() -> {
             try {
                 JSONArray calls = api.getAssignedCalls(profileSnapshot);
+                JSONObject reportMap = new JSONObject();
+                String reportWarning = "";
+                if (canSubmitJobReports) {
+                    try {
+                        JSONArray reports = api.getOwnJobReports(profileSnapshot);
+                        for (int i = 0; i < reports.length(); i++) {
+                            JSONObject report = reports.optJSONObject(i);
+                            if (report == null) continue;
+                            String callId = report.optString("service_call_id", "");
+                            if (!callId.isEmpty() && !reportMap.has(callId)) reportMap.put(callId, report);
+                        }
+                    } catch (Exception reportError) {
+                        reportWarning = " Job report status unavailable; submission is temporarily disabled.";
+                    }
+                }
+                final JSONObject finalReportMap = reportMap;
+                final String finalReportWarning = reportWarning;
                 runOnUiThread(() -> {
+                    latestJobReportsByCall = finalReportMap;
+                    if (!finalReportWarning.isEmpty()) canSubmitJobReports = false;
                     renderCalls(calls);
-                    setBusy(false, calls.length() + " assigned call(s) loaded.");
+                    setBusy(false, calls.length() + " assigned call(s) loaded." + finalReportWarning);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> setBusy(false,
@@ -713,6 +733,21 @@ public final class TechnicianSecureActivity extends Activity {
             card.addView(item);
 
             String callStatus = call.optString("status", "");
+            JSONObject latestReport = latestJobReportsByCall.optJSONObject(call.optString("id", ""));
+            String reportStatus = latestReport == null ? "" : latestReport.optString("review_status", "");
+            if ("pending_review".equals(reportStatus)) {
+                TextView pending = new TextView(this);
+                pending.setText("Job report submitted — waiting for Admin review.");
+                pending.setTextColor(0xff92400e);
+                pending.setTextSize(13);
+                card.addView(pending);
+            } else if ("rejected".equals(reportStatus)) {
+                TextView rejected = new TextView(this);
+                rejected.setText("Admin returned report: " + latestReport.optString("admin_review_notes", "Please review and resubmit."));
+                rejected.setTextColor(0xff991b1b);
+                rejected.setTextSize(13);
+                card.addView(rejected);
+            }
             if (canStartCalls && ("pending".equals(callStatus) || "assigned".equals(callStatus))) {
                 Button start = new Button(this);
                 start.setText("Start Job");
@@ -720,7 +755,7 @@ public final class TechnicianSecureActivity extends Activity {
                 card.addView(start);
             }
 
-            if (canSubmitJobReports && "in_progress".equals(callStatus)) {
+            if (canSubmitJobReports && "in_progress".equals(callStatus) && !"pending_review".equals(reportStatus)) {
                 Button report = new Button(this);
                 report.setText("Submit Job Report / Request Completion");
                 report.setOnClickListener(v -> showJobReportForm(call));
