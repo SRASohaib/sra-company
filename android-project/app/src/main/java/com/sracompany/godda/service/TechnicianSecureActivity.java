@@ -1,6 +1,7 @@
 package com.sracompany.godda.service;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -33,6 +34,7 @@ public final class TechnicianSecureActivity extends Activity {
     private EditText passwordInput;
     private Button signInButton;
     private Button loadCallsButton;
+    private Button selfEnteredCallButton;
     private Button signOutButton;
     private Spinner profileSpinner;
     private TextView statusText;
@@ -100,6 +102,13 @@ public final class TechnicianSecureActivity extends Activity {
         root.addView(loadCallsButton);
         loadCallsButton.setVisibility(View.GONE);
         loadCallsButton.setOnClickListener(v -> loadCalls());
+
+        selfEnteredCallButton = new Button(this);
+        selfEnteredCallButton.setText("＋  Add My Own Service Call");
+        selfEnteredCallButton.setTextSize(16);
+        root.addView(selfEnteredCallButton);
+        selfEnteredCallButton.setVisibility(View.GONE);
+        selfEnteredCallButton.setOnClickListener(v -> showSelfEnteredCallForm());
 
         signOutButton = new Button(this);
         signOutButton.setText("Sign Out");
@@ -185,6 +194,7 @@ public final class TechnicianSecureActivity extends Activity {
         emailInput.setVisibility(View.GONE);
         passwordInput.setVisibility(View.GONE);
         loadCallsButton.setVisibility(View.VISIBLE);
+        selfEnteredCallButton.setVisibility(View.VISIBLE);
         signOutButton.setVisibility(View.VISIBLE);
     }
 
@@ -205,6 +215,126 @@ public final class TechnicianSecureActivity extends Activity {
             } catch (Exception error) {
                 runOnUiThread(() -> setBusy(false,
                         "Assigned calls unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+
+    private void showSelfEnteredCallForm() {
+        if (selectedProfile == null) {
+            statusText.setText("Select your technician business profile first.");
+            return;
+        }
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        scroll.addView(form);
+
+        EditText customerName = formField(form, "Customer name", InputType.TYPE_CLASS_TEXT);
+        EditText customerPhone = formField(form, "Customer phone number", InputType.TYPE_CLASS_PHONE);
+        EditText customerAddress = formField(form, "Full customer address", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText appliance = formField(form, "Appliance (AC / Refrigerator / Washing Machine…)", InputType.TYPE_CLASS_TEXT);
+        EditText brand = formField(form, "Brand", InputType.TYPE_CLASS_TEXT);
+        EditText model = formField(form, "Model number", InputType.TYPE_CLASS_TEXT);
+        EditText serial = formField(form, "Serial number", InputType.TYPE_CLASS_TEXT);
+        EditText problem = formField(form, "Customer complaint / problem", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText remarks = formField(form, "Technician remarks", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        TextView warrantyLabel = new TextView(this);
+        warrantyLabel.setText("Warranty / service type");
+        warrantyLabel.setTextSize(13);
+        form.addView(warrantyLabel);
+        Spinner warranty = new Spinner(this);
+        String[] warrantyValues = {"unknown", "in_warranty", "out_of_warranty", "paid_service"};
+        warranty.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Not confirmed", "In warranty", "Out of warranty", "Paid service"}));
+        form.addView(warranty);
+
+        TextView paymentTitle = new TextView(this);
+        paymentTitle.setText("OW payment details (optional; reported only, Admin verification required)");
+        paymentTitle.setTextSize(13);
+        paymentTitle.setPadding(0, 14, 0, 4);
+        form.addView(paymentTitle);
+        EditText paymentAmount = formField(form, "OW amount received (₹)", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        Spinner paymentMethod = new Spinner(this);
+        paymentMethod.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Not specified", "Cash", "UPI", "Bank transfer", "Cheque", "Other"}));
+        form.addView(paymentMethod);
+        EditText paymentReference = formField(form, "Payment reference / UPI transaction ID", InputType.TYPE_CLASS_TEXT);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add my service call")
+                .setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit call", (dialog, which) -> {
+                    String name = fieldValue(customerName);
+                    String phone = fieldValue(customerPhone);
+                    String address = fieldValue(customerAddress);
+                    String applianceValue = fieldValue(appliance);
+                    String problemValue = fieldValue(problem);
+                    if (name.length() < 2 || phone.length() < 8 || address.length() < 5
+                            || applianceValue.length() < 2 || problemValue.length() < 5) {
+                        statusText.setText("Please complete customer, address, appliance and problem details.");
+                        return;
+                    }
+                    JSONObject details = new JSONObject();
+                    try {
+                        details.put("p_customer_name", name);
+                        details.put("p_customer_phone", phone);
+                        details.put("p_customer_address", address);
+                        details.put("p_appliance_name", applianceValue);
+                        details.put("p_brand", fieldValue(brand));
+                        details.put("p_model", fieldValue(model));
+                        details.put("p_serial_number", fieldValue(serial));
+                        details.put("p_problem", problemValue);
+                        details.put("p_remarks", fieldValue(remarks));
+                        details.put("p_warranty_type", warrantyValues[warranty.getSelectedItemPosition()]);
+                        String amount = fieldValue(paymentAmount);
+                        if (!amount.isEmpty()) details.put("p_ow_payment_amount", Double.parseDouble(amount));
+                        else details.put("p_ow_payment_amount", JSONObject.NULL);
+                        String[] methods = {null, "cash", "upi", "bank_transfer", "cheque", "other"};
+                        String method = methods[paymentMethod.getSelectedItemPosition()];
+                        if (method != null) details.put("p_ow_payment_method", method);
+                        else details.put("p_ow_payment_method", JSONObject.NULL);
+                        details.put("p_ow_payment_reference", fieldValue(paymentReference));
+                    } catch (Exception invalid) {
+                        statusText.setText("Please check the payment amount and entered details.");
+                        return;
+                    }
+                    submitSelfEnteredCall(details);
+                })
+                .show();
+    }
+
+    private EditText formField(LinearLayout parent, String hint, int inputType) {
+        EditText field = new EditText(this);
+        field.setSingleLine(false);
+        field.setHint(hint);
+        field.setInputType(inputType);
+        field.setTextSize(14);
+        parent.addView(field, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return field;
+    }
+
+    private static String fieldValue(EditText field) {
+        return field.getText().toString().trim();
+    }
+
+    private void submitSelfEnteredCall(JSONObject details) {
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Submitting your service call securely…");
+        executor.execute(() -> {
+            try {
+                JSONObject result = api.createSelfEnteredCall(profileSnapshot, details);
+                String callNumber = result.optString("call_number", "Service call");
+                runOnUiThread(() -> {
+                    setBusy(false, "Call " + callNumber + " submitted successfully.");
+                    loadCalls();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Call could not be submitted: " + safeMessage(error)));
             }
         });
     }
@@ -309,6 +439,7 @@ public final class TechnicianSecureActivity extends Activity {
                 passwordInput.setVisibility(View.VISIBLE);
                 signInButton.setVisibility(View.VISIBLE);
                 loadCallsButton.setVisibility(View.GONE);
+                selfEnteredCallButton.setVisibility(View.GONE);
                 signOutButton.setVisibility(View.GONE);
                 profileSpinner.setVisibility(View.GONE);
                 setBusy(false, "Signed out.");
@@ -320,6 +451,7 @@ public final class TechnicianSecureActivity extends Activity {
         statusText.setText(message);
         signInButton.setEnabled(!busy);
         loadCallsButton.setEnabled(!busy);
+        selfEnteredCallButton.setEnabled(!busy);
         signOutButton.setEnabled(!busy);
     }
 
