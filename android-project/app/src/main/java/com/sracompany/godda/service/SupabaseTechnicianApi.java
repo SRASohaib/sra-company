@@ -123,7 +123,7 @@ public final class SupabaseTechnicianApi {
                 "assigned_calls", "view", accessToken)) {
             throw new SecurityException("Assigned Calls access is disabled for this technician.");
         }
-        String path = "/rest/v1/service_calls?select=*"
+        String path = "/rest/v1/service_calls?select=id,business_id,technician_id,call_number,status,problem,created_at,customer_name,customer_phone,customer_address,appliance_name,brand,model,serial_number,warranty_type,remarks"
                 + "&business_id=eq." + encode(technicianProfile.getString("business_id"))
                 + "&technician_id=eq." + encode(technicianProfile.getString("id"))
                 + "&order=created_at.desc";
