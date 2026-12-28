@@ -47,6 +47,7 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canAttachWorkMedia;
     private boolean canReturnParts;
     private boolean canStartCalls;
+    private boolean canSubmitJobReports;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -226,12 +227,14 @@ public final class TechnicianSecureActivity extends Activity {
         canAttachWorkMedia = false;
         canReturnParts = false;
         canStartCalls = false;
+        canSubmitJobReports = false;
         executor.execute(() -> {
             boolean canAdd = false;
             boolean canUpload = false;
             boolean canViewParts = false;
             boolean canReturn = false;
             boolean canStart = false;
+            boolean canReport = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
@@ -241,6 +244,11 @@ public final class TechnicianSecureActivity extends Activity {
                 canStart = api.isModuleActionAllowed(profileSnapshot, "assigned_calls", "edit");
             } catch (Exception ignored) {
                 // Fail closed: job start controls remain hidden.
+            }
+            try {
+                canReport = api.isModuleActionAllowed(profileSnapshot, "job_reports", "create");
+            } catch (Exception ignored) {
+                // Fail closed: job report controls remain hidden.
             }
             try {
                 canViewParts = api.isModuleActionAllowed(profileSnapshot, "parts_rental_return", "view");
@@ -258,6 +266,7 @@ public final class TechnicianSecureActivity extends Activity {
             final boolean allowViewParts = canViewParts;
             final boolean allowReturn = canReturn;
             final boolean allowStart = canStart;
+            final boolean allowReport = canReport;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
@@ -265,6 +274,7 @@ public final class TechnicianSecureActivity extends Activity {
                     canAttachWorkMedia = allowUpload;
                     canReturnParts = allowReturn;
                     canStartCalls = allowStart;
+                    canSubmitJobReports = allowReport;
                     loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
@@ -589,6 +599,93 @@ public final class TechnicianSecureActivity extends Activity {
         });
     }
 
+
+    private void showJobReportForm(JSONObject call) {
+        if (selectedProfile == null) return;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        scroll.addView(form);
+
+        EditText diagnosis = formField(form, "Diagnosis / fault found (minimum 5 characters)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText workDone = formField(form, "Work performed / repair details", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        TextView resultLabel = new TextView(this);
+        resultLabel.setText("Job result");
+        resultLabel.setTextSize(13);
+        form.addView(resultLabel);
+        Spinner result = new Spinner(this);
+        String[] resultCodes = {"resolved", "follow_up_required", "parts_required", "unable_to_repair"};
+        result.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"Resolved — ready for Admin completion review", "Follow-up required", "Parts required", "Unable to repair"}));
+        form.addView(result);
+        EditText parts = formField(form, "Parts used / usage report (quantities are recorded separately in My Parts)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText customerNote = formField(form, "Customer confirmation / feedback (optional)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        CheckBox customerConfirmed = new CheckBox(this);
+        customerConfirmed.setText("Customer confirmed the reported job result (technician-recorded)");
+        form.addView(customerConfirmed);
+        CheckBox requestCompletion = new CheckBox(this);
+        requestCompletion.setText("Request Admin to verify and complete this service call");
+        requestCompletion.setTextSize(14);
+        form.addView(requestCompletion);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Job Report — " + call.optString("call_number", "Service Call"))
+                .setMessage("Your report will be sent to the Business Admin. The call will not be marked Completed until Admin approval.")
+                .setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit Report", (dialog, which) -> {
+                    String diagnosisValue = fieldValue(diagnosis);
+                    String workValue = fieldValue(workDone);
+                    String resultCode = resultCodes[result.getSelectedItemPosition()];
+                    boolean completion = requestCompletion.isChecked();
+                    boolean confirmed = customerConfirmed.isChecked();
+                    if (diagnosisValue.length() < 5 || workValue.length() < 5) {
+                        statusText.setText("Diagnosis and work performed details are required.");
+                        return;
+                    }
+                    if (completion && (!"resolved".equals(resultCode) || !confirmed)) {
+                        statusText.setText("To request completion, select Resolved and confirm the customer-confirmation checkbox.");
+                        return;
+                    }
+                    JSONObject details = new JSONObject();
+                    try {
+                        details.put("p_diagnosis", diagnosisValue);
+                        details.put("p_work_performed", workValue);
+                        details.put("p_result_code", resultCode);
+                        details.put("p_parts_usage_summary", fieldValue(parts));
+                        details.put("p_customer_confirmation", fieldValue(customerNote));
+                        details.put("p_customer_confirmed", confirmed);
+                        details.put("p_completion_requested", completion);
+                    } catch (Exception invalid) {
+                        statusText.setText("Please check the report details.");
+                        return;
+                    }
+                    submitJobReport(call, details);
+                })
+                .show();
+    }
+
+    private void submitJobReport(JSONObject call, JSONObject details) {
+        if (selectedProfile == null) return;
+        JSONObject profileSnapshot = selectedProfile;
+        JSONObject callSnapshot = call;
+        setBusy(true, "Submitting job report for Admin review…");
+        executor.execute(() -> {
+            try {
+                JSONObject result = api.submitJobReport(profileSnapshot, callSnapshot, details);
+                String review = result.optString("review_status", "pending_review");
+                runOnUiThread(() -> {
+                    setBusy(false, "Job report submitted. Status: " + review.replace("_", " ")
+                            + ". Admin approval is required before completion.");
+                    loadCalls();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Job report could not be submitted: " + safeMessage(error)));
+            }
+        });
+    }
+
     private void renderCalls(JSONArray calls) {
         content.removeAllViews();
         if (calls.length() == 0) {
@@ -621,6 +718,13 @@ public final class TechnicianSecureActivity extends Activity {
                 start.setText("Start Job");
                 start.setOnClickListener(v -> startAssignedCall(call));
                 card.addView(start);
+            }
+
+            if (canSubmitJobReports && "in_progress".equals(callStatus)) {
+                Button report = new Button(this);
+                report.setText("Submit Job Report / Request Completion");
+                report.setOnClickListener(v -> showJobReportForm(call));
+                card.addView(report);
             }
 
             if (canAttachWorkMedia) {
@@ -704,6 +808,7 @@ public final class TechnicianSecureActivity extends Activity {
                 canAttachWorkMedia = false;
                 canReturnParts = false;
                 canStartCalls = false;
+                canSubmitJobReports = false;
                 signOutButton.setVisibility(View.GONE);
                 profileSpinner.setVisibility(View.GONE);
                 setBusy(false, "Signed out.");
