@@ -43,6 +43,7 @@ public final class TechnicianSecureActivity extends Activity {
     private JSONObject selectedProfile;
     private JSONObject pendingMediaCall;
     private boolean pendingCustomerConsent;
+    private boolean canAttachWorkMedia;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -183,10 +184,13 @@ public final class TechnicianSecureActivity extends Activity {
         profileSpinner.setAdapter(adapter);
         profileSpinner.setVisibility(profiles.length() > 1 ? View.VISIBLE : View.GONE);
         selectedProfile = profiles.optJSONObject(0);
+        selfEnteredCallButton.setVisibility(View.GONE);
+        refreshFeatureAccess();
         profileSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 selectedProfile = profiles.optJSONObject(position);
                 content.removeAllViews();
+                refreshFeatureAccess();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { selectedProfile = null; }
         });
@@ -196,6 +200,39 @@ public final class TechnicianSecureActivity extends Activity {
         loadCallsButton.setVisibility(View.VISIBLE);
         selfEnteredCallButton.setVisibility(View.VISIBLE);
         signOutButton.setVisibility(View.VISIBLE);
+    }
+
+    private void refreshFeatureAccess() {
+        if (selectedProfile == null || api == null) {
+            selfEnteredCallButton.setVisibility(View.GONE);
+            canAttachWorkMedia = false;
+            return;
+        }
+        JSONObject profileSnapshot = selectedProfile;
+        selfEnteredCallButton.setVisibility(View.GONE);
+        executor.execute(() -> {
+            boolean canAdd = false;
+            boolean canUpload = false;
+            try {
+                canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
+            } catch (Exception ignored) {
+                // Fail closed: feature remains hidden when permission lookup fails.
+            }
+            try {
+                canUpload = api.isModuleActionAllowed(profileSnapshot, "work_media", "create");
+            } catch (Exception ignored) {
+                // Fail closed: upload controls remain hidden when permission lookup fails.
+            }
+            final boolean allowAdd = canAdd;
+            final boolean allowUpload = canUpload;
+            runOnUiThread(() -> {
+                if (selectedProfile != null
+                        && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
+                    selfEnteredCallButton.setVisibility(allowAdd ? View.VISIBLE : View.GONE);
+                    canAttachWorkMedia = allowUpload;
+                }
+            });
+        });
     }
 
     private void loadCalls() {
@@ -365,6 +402,7 @@ public final class TechnicianSecureActivity extends Activity {
             item.setTextColor(0xff203247);
             card.addView(item);
 
+            if (canAttachWorkMedia) {
             CheckBox consent = new CheckBox(this);
             consent.setText("Customer has agreed to share this work photo/video");
             consent.setTextSize(12);
@@ -387,6 +425,7 @@ public final class TechnicianSecureActivity extends Activity {
                 startActivityForResult(picker, REQUEST_WORK_MEDIA);
             });
             card.addView(attach);
+            }
 
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -440,6 +479,7 @@ public final class TechnicianSecureActivity extends Activity {
                 signInButton.setVisibility(View.VISIBLE);
                 loadCallsButton.setVisibility(View.GONE);
                 selfEnteredCallButton.setVisibility(View.GONE);
+                canAttachWorkMedia = false;
                 signOutButton.setVisibility(View.GONE);
                 profileSpinner.setVisibility(View.GONE);
                 setBusy(false, "Signed out.");
