@@ -1616,6 +1616,12 @@ public final class TechnicianSecureActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (selectedProfile != null) retryPendingActions();
+    }
+
+    @Override
     protected void onDestroy() {
         executor.shutdownNow();
         super.onDestroy();
