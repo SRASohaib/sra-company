@@ -300,6 +300,62 @@ public final class SupabaseTechnicianApi {
         return result == null ? "" : result.replace("\"", "").trim();
     }
 
+    /** Records a customer payment actually received by this technician for their own completed call. */
+    public String recordCustomerCollection(JSONObject technicianProfile, JSONObject call, double amount,
+                                           String paymentMethod, String reference, String notes) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || call == null || amount <= 0
+                || !technicianProfile.optString("business_id").equals(call.optString("business_id"))
+                || !technicianProfile.optString("id").equals(call.optString("technician_id"))
+                || !"completed".equals(call.optString("status"))) {
+            throw new SecurityException("Collection can only be reported for your own completed service call.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        if (!user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "payment_collection", "create", token)) {
+            throw new SecurityException("Customer payment collection is disabled for this technician.");
+        }
+        if (!("cash".equals(paymentMethod) || "upi".equals(paymentMethod)
+                || "bank_transfer".equals(paymentMethod) || "cheque".equals(paymentMethod)
+                || "other".equals(paymentMethod))) {
+            throw new IllegalArgumentException("Select a valid payment method.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_service_call_id", call.getString("id"));
+        body.put("p_gross_amount", amount);
+        body.put("p_payment_method", paymentMethod);
+        body.put("p_payment_reference", reference == null ? "" : reference.trim());
+        body.put("p_request_key", UUID.randomUUID().toString());
+        body.put("p_notes", notes == null ? "" : notes.trim());
+        String result = requestText("POST",
+                "/rest/v1/rpc/technician_record_service_call_collection", token, body);
+        if (result == null || result.trim().isEmpty()) {
+            throw new IllegalStateException("The server did not confirm the customer collection.");
+        }
+        return result.replace("\"", "").trim();
+    }
+
+    /** Returns the signed-in technician's own append-only earnings and settlement ledger. */
+    public JSONArray getOwnFinancialEntries(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "earnings_ledger", "view", token)) {
+            throw new SecurityException("Your earnings and settlement view is disabled.");
+        }
+        String path = "/rest/v1/technician_financial_entries?select=id,entry_type,balance_side,amount,payment_method,payment_reference,notes,created_at,service_call_id"
+                + "&business_id=eq." + encode(technicianProfile.getString("business_id"))
+                + "&technician_id=eq." + encode(technicianProfile.getString("id"))
+                + "&order=created_at.desc&limit=250";
+        return requestArray("GET", path, token, null);
+    }
+
     /** Uploads one customer-consented photo or short video to a private tenant/call path. */
     public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
                                       String caption, boolean customerConsent) throws Exception {
