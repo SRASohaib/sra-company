@@ -29,11 +29,13 @@ jobs:
       - name: Build Debug APK
         working-directory: android-project
         env:
-          SRA_SUPABASE_URL: ${{ secrets.SRA_SUPABASE_URL }}
-          SRA_SUPABASE_ANON_KEY: ${{ secrets.SRA_SUPABASE_ANON_KEY }}
+          # Supabase URL and legacy anon key are public client configuration.
+          # Never place a service_role key in an Android build.
+          SRA_SUPABASE_URL: ${{ secrets.SRA_SUPABASE_URL || 'https://prbrgncqijczptgihnjx.supabase.co' }}
+          SRA_SUPABASE_ANON_KEY: ${{ secrets.SRA_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InByYnJnbmNxaWpjenB0Z2lobmp4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3ODU0OTQsImV4cCI6MjExMzM2MTQ5NH0.yamU8up25-L5tzM_5uNwXPskBcQuUC5xmxNK1hzND7Q' }}
         run: |
           if [ -z "$SRA_SUPABASE_URL" ] || [ -z "$SRA_SUPABASE_ANON_KEY" ]; then
-            echo "::error::Configure SRA_SUPABASE_URL and SRA_SUPABASE_ANON_KEY repository secrets before building a usable APK."
+            echo "::error::Supabase public client configuration is missing."
             exit 1
           fi
           if [ -f "./gradlew" ]; then
