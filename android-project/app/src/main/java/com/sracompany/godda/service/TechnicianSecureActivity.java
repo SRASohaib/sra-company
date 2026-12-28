@@ -184,8 +184,6 @@ public final class TechnicianSecureActivity extends Activity {
         selfEnteredCallButton.setText("＋  ADD MY OWN SERVICE CALL");
         selfEnteredCallButton.setTextSize(16);
         selfEnteredCallButton.setAllCaps(false);
-        root.addView(selfEnteredCallButton, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 64));
         selfEnteredCallButton.setVisibility(View.GONE);
         selfEnteredCallButton.setOnClickListener(v -> showSelfEnteredCallForm());
 
@@ -232,6 +230,12 @@ public final class TechnicianSecureActivity extends Activity {
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        // Blueprint requirement: keep technician self-entered calls as a distinct,
+        // prominent bottom action, separate from the assigned-call list.
+        LinearLayout.LayoutParams bottomCallParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 64);
+        bottomCallParams.topMargin = 8;
+        root.addView(selfEnteredCallButton, bottomCallParams);
         setContentView(root);
     }
 
