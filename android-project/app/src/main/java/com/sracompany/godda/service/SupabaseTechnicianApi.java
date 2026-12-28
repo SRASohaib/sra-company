@@ -130,6 +130,34 @@ public final class SupabaseTechnicianApi {
         return requestArray("GET", path, accessToken, null);
     }
 
+    /** Creates a technician self-entered call through the permission-gated, idempotent database RPC. */
+    public JSONObject createSelfEnteredCall(JSONObject technicianProfile, JSONObject details) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || details == null) {
+            throw new IllegalArgumentException("Technician profile and call details are required.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        String userId = user.getString("id");
+        String businessId = technicianProfile.getString("business_id");
+        if (!userId.equals(technicianProfile.optString("user_id"))
+                || !technicianProfile.optBoolean("is_active", false)) {
+            throw new SecurityException("Selected technician profile does not belong to the active login.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(businessId, "add_call", "create", token)) {
+            throw new SecurityException("Self-entered calls are disabled for this technician.");
+        }
+        JSONObject payload = new JSONObject(details.toString());
+        payload.put("p_business_id", businessId);
+        payload.put("p_request_key", UUID.randomUUID().toString());
+        String response = requestText("POST",
+                "/rest/v1/rpc/technician_create_self_entered_service_call", token, payload);
+        if (response == null || response.trim().isEmpty()) {
+            throw new IllegalStateException("The server did not confirm the service call.");
+        }
+        return new JSONObject(response);
+    }
+
     /** Uploads one customer-consented photo or short video to a private tenant/call path. */
     public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
                                       String caption, boolean customerConsent) throws Exception {
