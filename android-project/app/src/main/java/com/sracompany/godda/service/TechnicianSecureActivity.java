@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 public final class TechnicianSecureActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SupabaseTechnicianApi api;
+    private TechnicianPendingActionStore pendingActionStore;
     private EditText emailInput;
     private EditText passwordInput;
     private Button signInButton;
@@ -81,6 +82,7 @@ public final class TechnicianSecureActivity extends Activity {
         buildScreen();
         try {
             api = new SupabaseTechnicianApi(getApplicationContext());
+            pendingActionStore = new TechnicianPendingActionStore(getApplicationContext());
         } catch (Exception configurationError) {
             statusText.setText(configurationError.getMessage());
             signInButton.setEnabled(false);
@@ -248,11 +250,13 @@ public final class TechnicianSecureActivity extends Activity {
         selectedProfile = profiles.optJSONObject(0);
         selfEnteredCallButton.setVisibility(View.GONE);
         refreshFeatureAccess();
+        retryPendingActions();
         profileSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 selectedProfile = profiles.optJSONObject(position);
                 content.removeAllViews();
                 refreshFeatureAccess();
+                retryPendingActions();
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { selectedProfile = null; }
         });
@@ -262,6 +266,57 @@ public final class TechnicianSecureActivity extends Activity {
         loadCallsButton.setVisibility(View.VISIBLE);
         selfEnteredCallButton.setVisibility(View.VISIBLE);
         signOutButton.setVisibility(View.VISIBLE);
+    }
+
+    private JSONObject queuedAction(String id, String type, JSONObject profile, JSONObject details,
+                                    JSONObject call, String requestKey) throws Exception {
+        JSONObject item = new JSONObject();
+        item.put("id", id);
+        item.put("type", type);
+        item.put("business_id", profile.optString("business_id"));
+        item.put("profile", new JSONObject(profile.toString()));
+        item.put("details", new JSONObject(details.toString()));
+        item.put("call", call == null ? JSONObject.NULL : new JSONObject(call.toString()));
+        item.put("request_key", requestKey);
+        item.put("queued_at_ms", System.currentTimeMillis());
+        return item;
+    }
+
+    /** Replays encrypted, idempotent writes after a valid technician profile is selected. */
+    private void retryPendingActions() {
+        if (pendingActionStore == null || selectedProfile == null) return;
+        JSONObject profileSnapshot = selectedProfile;
+        executor.execute(() -> {
+            try {
+                JSONArray actions = pendingActionStore.list();
+                int sent = 0;
+                for (int i = 0; i < actions.length(); i++) {
+                    JSONObject item = actions.optJSONObject(i);
+                    if (item == null || !profileSnapshot.optString("business_id").equals(item.optString("business_id"))) continue;
+                    String id = item.optString("id");
+                    String type = item.optString("type");
+                    String key = item.optString("request_key");
+                    JSONObject details = item.optJSONObject("details");
+                    JSONObject call = item.optJSONObject("call");
+                    if (details == null || key.isEmpty()) continue;
+                    JSONObject storedProfile = item.optJSONObject("profile");
+                    if (storedProfile == null || !profileSnapshot.optString("id").equals(storedProfile.optString("id"))) continue;
+                    if ("self_call".equals(type)) {
+                        api.createSelfEnteredCall(profileSnapshot, details, key);
+                    } else if ("job_report".equals(type) && call != null) {
+                        api.submitJobReport(profileSnapshot, call, details, key);
+                    } else {
+                        continue;
+                    }
+                    pendingActionStore.remove(id);
+                    sent++;
+                }
+                final int synced = sent;
+                if (synced > 0) runOnUiThread(() -> statusText.setText(synced + " saved action(s) synced successfully."));
+            } catch (Exception retryError) {
+                runOnUiThread(() -> statusText.setText("Some saved actions are waiting for a connection or server permission. They remain encrypted for retry."));
+            }
+        });
     }
 
     private void refreshFeatureAccess() {
@@ -1203,10 +1258,14 @@ public final class TechnicianSecureActivity extends Activity {
         JSONObject profileSnapshot = selectedProfile;
         if (pendingSelfCallRequestKey == null) pendingSelfCallRequestKey = UUID.randomUUID().toString();
         String requestKey = pendingSelfCallRequestKey;
-        setBusy(true, "Submitting your service call securely…");
+        setBusy(true, "Saving call securely and submitting…");
         executor.execute(() -> {
+            String queueId = "self_call:" + requestKey;
             try {
+                JSONObject queued = queuedAction(queueId, "self_call", profileSnapshot, details, null, requestKey);
+                pendingActionStore.save(queued);
                 JSONObject result = api.createSelfEnteredCall(profileSnapshot, details, requestKey);
+                pendingActionStore.remove(queueId);
                 String callNumber = result.optString("call_number", "Service call");
                 runOnUiThread(() -> {
                     pendingSelfCallRequestKey = null;
@@ -1214,7 +1273,7 @@ public final class TechnicianSecureActivity extends Activity {
                     loadCalls();
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> setBusy(false, "Call could not be submitted: " + safeMessage(error)));
+                runOnUiThread(() -> setBusy(false, "Network/server response unavailable. Call is encrypted on this device and will retry with the same request ID when online. " + safeMessage(error)));
             }
         });
     }
@@ -1292,10 +1351,13 @@ public final class TechnicianSecureActivity extends Activity {
         JSONObject callSnapshot = call;
         if (pendingJobReportRequestKey == null) pendingJobReportRequestKey = UUID.randomUUID().toString();
         String requestKey = pendingJobReportRequestKey;
-        setBusy(true, "Submitting job report for Admin review…");
+        setBusy(true, "Saving report securely and submitting for Admin review…");
         executor.execute(() -> {
+            String queueId = "job_report:" + requestKey;
             try {
+                pendingActionStore.save(queuedAction(queueId, "job_report", profileSnapshot, details, callSnapshot, requestKey));
                 JSONObject result = api.submitJobReport(profileSnapshot, callSnapshot, details, requestKey);
+                pendingActionStore.remove(queueId);
                 String review = result.optString("review_status", "pending_review");
                 runOnUiThread(() -> {
                     pendingJobReportRequestKey = null;
@@ -1304,7 +1366,7 @@ public final class TechnicianSecureActivity extends Activity {
                     loadCalls();
                 });
             } catch (Exception error) {
-                runOnUiThread(() -> setBusy(false, "Job report could not be submitted: " + safeMessage(error)));
+                runOnUiThread(() -> setBusy(false, "Job report is encrypted in the retry queue. It will retry with the same request ID when online. " + safeMessage(error)));
             }
         });
     }
