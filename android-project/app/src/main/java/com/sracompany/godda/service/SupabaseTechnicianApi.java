@@ -169,6 +169,44 @@ public final class SupabaseTechnicianApi {
         return new JSONObject(response);
     }
 
+    /** Lists the signed-in technician's own issued parts and remaining custody quantities. */
+    public JSONArray getOwnPartCustody(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "parts_rental_return", "view", token)) {
+            throw new SecurityException("Parts custody view is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        return requestArray("POST", "/rest/v1/rpc/technician_list_own_part_custody", token, body);
+    }
+
+    /** Returns unused issued parts through the server-owned inventory ledger RPC. */
+    public String returnIssuedPart(JSONObject technicianProfile, String issueId, double quantity, String notes) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || issueId == null || issueId.trim().isEmpty() || quantity <= 0) {
+            throw new IllegalArgumentException("A valid part issue and return quantity are required.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        if (!user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "parts_rental_return", "create", token)) {
+            throw new SecurityException("Parts return is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_issue_id", issueId);
+        body.put("p_quantity", quantity);
+        body.put("p_notes", notes == null ? "" : notes);
+        String result = requestText("POST", "/rest/v1/rpc/technician_return_issued_part_with_permission", token, body);
+        return result == null ? "" : result.replace("\"", "").trim();
+    }
+
     /** Uploads one customer-consented photo or short video to a private tenant/call path. */
     public JSONObject uploadWorkMedia(JSONObject technicianProfile, JSONObject call, Uri fileUri,
                                       String caption, boolean customerConsent) throws Exception {
