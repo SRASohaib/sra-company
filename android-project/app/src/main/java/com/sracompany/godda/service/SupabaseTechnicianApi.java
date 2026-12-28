@@ -420,6 +420,46 @@ public final class SupabaseTechnicianApi {
         return result == null ? "" : result.replace("\\\"", "").trim();
     }
 
+    /** Requests a scheduled customer revisit for a call assigned to this technician. */
+    public JSONObject requestCallFollowup(JSONObject technicianProfile, String serviceCallId,
+                                          String requestedFor, String reason, boolean customerConfirmed,
+                                          String requestKey) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "call_followup", "create", token)) {
+            throw new SecurityException("Call follow-up requests are disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_service_call_id", serviceCallId);
+        body.put("p_requested_for", requestedFor);
+        body.put("p_reason", reason == null ? "" : reason.trim());
+        body.put("p_customer_confirmed", customerConfirmed);
+        body.put("p_request_key", requestKey);
+        String response = requestText("POST", "/rest/v1/rpc/technician_request_call_followup", token, body);
+        if (response == null || response.trim().isEmpty()) throw new IllegalStateException("Server did not confirm the follow-up request.");
+        return new JSONObject(response);
+    }
+
+    /** Lists the selected technician's own follow-up requests and Admin decisions. */
+    public JSONArray getOwnCallFollowups(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "call_followup", "view", token)) {
+            throw new SecurityException("Call follow-up history is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        return requestArray("POST", "/rest/v1/rpc/technician_list_own_call_followups", token, body);
+    }
+
     /** Lists notifications addressed only to the signed-in technician. */
     public JSONArray getOwnNotifications(JSONObject technicianProfile) throws Exception {
         requireBackgroundThread();
