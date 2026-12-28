@@ -1,11 +1,14 @@
 package com.sracompany.godda.service;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -36,6 +39,9 @@ public final class TechnicianSecureActivity extends Activity {
     private LinearLayout content;
     private JSONArray profiles = new JSONArray();
     private JSONObject selectedProfile;
+    private JSONObject pendingMediaCall;
+    private boolean pendingCustomerConsent;
+    private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -215,6 +221,10 @@ public final class TechnicianSecureActivity extends Activity {
         for (int i = 0; i < calls.length(); i++) {
             JSONObject call = calls.optJSONObject(i);
             if (call == null) continue;
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(16, 14, 16, 14);
+            card.setBackgroundColor(0xfff1f5f9);
             TextView item = new TextView(this);
             item.setText(
                     call.optString("call_number", "Service Call") + "\n"
@@ -223,13 +233,64 @@ public final class TechnicianSecureActivity extends Activity {
                     + "Created: " + call.optString("created_at", "—"));
             item.setTextSize(15);
             item.setTextColor(0xff203247);
-            item.setPadding(16, 14, 16, 14);
-            item.setBackgroundColor(0xfff1f5f9);
+            card.addView(item);
+
+            CheckBox consent = new CheckBox(this);
+            consent.setText("Customer has agreed to share this work photo/video");
+            consent.setTextSize(12);
+            consent.setTextColor(0xff334155);
+            card.addView(consent);
+
+            Button attach = new Button(this);
+            attach.setText("Attach Photo / Short Video");
+            attach.setOnClickListener(v -> {
+                if (!consent.isChecked()) {
+                    statusText.setText("Please confirm customer consent before attaching media.");
+                    return;
+                }
+                pendingMediaCall = call;
+                pendingCustomerConsent = true;
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("*/*");
+                picker.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg","image/png","image/webp","video/mp4","video/quicktime"});
+                startActivityForResult(picker, REQUEST_WORK_MEDIA);
+            });
+            card.addView(attach);
+
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.bottomMargin = 12;
-            content.addView(item, params);
+            content.addView(card, params);
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_WORK_MEDIA || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        if (api == null || selectedProfile == null || pendingMediaCall == null || !pendingCustomerConsent) {
+            statusText.setText("Select an assigned call and confirm customer consent first.");
+            return;
+        }
+        Uri selectedUri = data.getData();
+        JSONObject profileSnapshot = selectedProfile;
+        JSONObject callSnapshot = pendingMediaCall;
+        setBusy(true, "Uploading customer-consented work media securely…");
+        executor.execute(() -> {
+            try {
+                JSONObject uploaded = api.uploadWorkMedia(profileSnapshot, callSnapshot, selectedUri, "", true);
+                runOnUiThread(() -> setBusy(false,
+                        "Media uploaded and recorded. It will appear to the customer after moderation approval."));
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Media upload failed: " + safeMessage(error)));
+            } finally {
+                pendingMediaCall = null;
+                pendingCustomerConsent = false;
+            }
+        });
     }
 
     private void signOut() {
