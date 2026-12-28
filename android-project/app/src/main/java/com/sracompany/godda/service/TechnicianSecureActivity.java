@@ -48,6 +48,7 @@ public final class TechnicianSecureActivity extends Activity {
     private EditText emailInput;
     private EditText passwordInput;
     private Button signInButton;
+    private Button recoveryButton;
     private Button loadCallsButton;
     private Button selfEnteredCallButton;
     private Button loadPartsButton;
@@ -175,6 +176,12 @@ public final class TechnicianSecureActivity extends Activity {
         root.addView(signInButton);
         signInButton.setOnClickListener(v -> signIn());
 
+        recoveryButton = new Button(this);
+        recoveryButton.setText("Forgot password? Send reset email");
+        recoveryButton.setAllCaps(false);
+        root.addView(recoveryButton);
+        recoveryButton.setOnClickListener(v -> requestPasswordRecovery());
+
         profileSpinner = new Spinner(this);
         root.addView(profileSpinner);
         profileSpinner.setVisibility(View.GONE);
@@ -242,6 +249,25 @@ public final class TechnicianSecureActivity extends Activity {
         bottomCallParams.topMargin = 8;
         root.addView(selfEnteredCallButton, bottomCallParams);
         setContentView(root);
+    }
+
+    private void requestPasswordRecovery() {
+        String email = emailInput.getText().toString().trim();
+        if (email.isEmpty() || !email.contains("@")) {
+            statusText.setText("Enter your technician account email first.");
+            return;
+        }
+        setBusy(true, "Requesting a secure password reset email…");
+        executor.execute(() -> {
+            try {
+                api.sendPasswordRecovery(email);
+                runOnUiThread(() -> setBusy(false,
+                        "If this email belongs to an active account, Supabase has sent a password reset link. Check Inbox and Spam, then return here to sign in with the new password."));
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false,
+                        "Password reset request could not be completed: " + safeMessage(error)));
+            }
+        });
     }
 
     private void signIn() {
@@ -315,6 +341,7 @@ public final class TechnicianSecureActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { selectedProfile = null; }
         });
         signInButton.setVisibility(View.GONE);
+        recoveryButton.setVisibility(View.GONE);
         emailInput.setVisibility(View.GONE);
         passwordInput.setVisibility(View.GONE);
         loadCallsButton.setVisibility(View.VISIBLE);
@@ -1615,6 +1642,7 @@ public final class TechnicianSecureActivity extends Activity {
                 emailInput.setVisibility(View.VISIBLE);
                 passwordInput.setVisibility(View.VISIBLE);
                 signInButton.setVisibility(View.VISIBLE);
+                recoveryButton.setVisibility(View.VISIBLE);
                 loadCallsButton.setVisibility(View.GONE);
                 selfEnteredCallButton.setVisibility(View.GONE);
                 loadPartsButton.setVisibility(View.GONE);
@@ -1644,6 +1672,7 @@ public final class TechnicianSecureActivity extends Activity {
     private void setBusy(boolean busy, String message) {
         statusText.setText(message);
         signInButton.setEnabled(!busy);
+        if (recoveryButton != null) recoveryButton.setEnabled(!busy);
         loadCallsButton.setEnabled(!busy);
         selfEnteredCallButton.setEnabled(!busy);
         loadPartsButton.setEnabled(!busy);
