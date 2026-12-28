@@ -130,6 +130,17 @@ public final class SupabaseTechnicianApi {
         return requestArray("GET", path, accessToken, null);
     }
 
+    /** Returns the effective module action grant; errors intentionally propagate (fail closed). */
+    public boolean isModuleActionAllowed(JSONObject technicianProfile, String moduleKey, String action) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        return hasModulePermission(technicianProfile.getString("business_id"), moduleKey, action,
+                requireFreshSession().getString("access_token"));
+    }
+
     /** Creates a technician self-entered call through the permission-gated, idempotent database RPC. */
     public JSONObject createSelfEnteredCall(JSONObject technicianProfile, JSONObject details) throws Exception {
         requireBackgroundThread();
