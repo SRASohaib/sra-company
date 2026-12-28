@@ -128,6 +128,7 @@ public final class TechnicianSecureActivity extends Activity {
                     setBusy(false, "Signed in. Select your business profile and load assigned calls.");
                 });
             } catch (Exception error) {
+                try { api.signOut(); } catch (Exception ignored) { }
                 runOnUiThread(() -> {
                     setBusy(false, "Sign in or technician access failed: " + safeMessage(error));
                 });
@@ -145,6 +146,7 @@ public final class TechnicianSecureActivity extends Activity {
                     setBusy(false, "Secure session restored.");
                 });
             } catch (Exception error) {
+                try { api.signOut(); } catch (Exception ignored) { }
                 runOnUiThread(() -> {
                     setBusy(false, "Session could not be restored: " + safeMessage(error));
                 });
