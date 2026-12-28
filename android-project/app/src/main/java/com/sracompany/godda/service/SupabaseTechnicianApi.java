@@ -584,8 +584,31 @@ public final class SupabaseTechnicianApi {
         metadata.put("p_media_type", mime.startsWith("image/") ? "photo" : "video");
         metadata.put("p_caption", caption == null ? "" : caption);
         metadata.put("p_customer_consent", true);
-        String registered = requestText("POST", "/rest/v1/rpc/technician_register_service_call_media",
-                token, metadata);
+        final String registered;
+        try {
+            registered = requestText("POST", "/rest/v1/rpc/technician_register_service_call_media",
+                    token, metadata);
+        } catch (Exception registrationFailure) {
+            // Remove only the just-uploaded object if metadata registration failed.
+            // Storage RLS permits this only while no service_call_media row exists.
+            try {
+                HttpURLConnection cleanup = (HttpURLConnection) new URL(baseUrl
+                        + "/storage/v1/object/technician-work-media/" + storagePath).openConnection();
+                try {
+                    cleanup.setRequestMethod("DELETE");
+                    cleanup.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    cleanup.setReadTimeout(READ_TIMEOUT_MS);
+                    cleanup.setRequestProperty("apikey", anonKey);
+                    cleanup.setRequestProperty("Authorization", "Bearer " + token);
+                    cleanup.getResponseCode();
+                } finally {
+                    cleanup.disconnect();
+                }
+            } catch (Exception ignored) {
+                // Preserve the original registration error; an Admin can inspect orphaned uploads.
+            }
+            throw registrationFailure;
+        }
         JSONObject result = new JSONObject();
         result.put("storage_path", storagePath);
         result.put("media_id", registered.replace("\"", "").trim());
