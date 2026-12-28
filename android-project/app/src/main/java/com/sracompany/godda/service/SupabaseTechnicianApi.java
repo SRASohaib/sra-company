@@ -401,7 +401,7 @@ public final class SupabaseTechnicianApi {
     }
 
     /** Adds a reply to an open ticket owned by the signed-in technician. */
-    public String addHelpdeskReply(JSONObject technicianProfile, String ticketId, String message) throws Exception {
+    public String addHelpdeskReply(JSONObject technicianProfile, String ticketId, String message, String requestKey) throws Exception {
         requireBackgroundThread();
         JSONObject user = getAuthenticatedUser();
         if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
@@ -414,7 +414,8 @@ public final class SupabaseTechnicianApi {
         JSONObject body = new JSONObject();
         body.put("p_ticket_id", ticketId);
         body.put("p_message", message == null ? "" : message.trim());
-        body.put("p_request_key", UUID.randomUUID().toString());
+        if (requestKey == null || requestKey.trim().isEmpty()) throw new IllegalArgumentException("Reply request key is required.");
+        body.put("p_request_key", requestKey.trim());
         String result = requestText("POST", "/rest/v1/rpc/technician_add_helpdesk_reply", token, body);
         return result == null ? "" : result.replace("\\\"", "").trim();
     }
