@@ -2,6 +2,7 @@ package com.sracompany.godda.service;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.ValueCallback;
@@ -28,16 +29,30 @@ public class MainActivity extends AppCompatActivity {
         settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WebView.setWebContentsDebuggingEnabled(false);
+            webView.startSafeBrowsing(this, success -> { });
+        }
         settings.setMediaPlaybackRequiresUserGesture(false);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                if (url != null && url.startsWith("tel:")) {
+                if (url == null) return true;
+                if (url.startsWith("file:///android_asset/")) return false;
+                if (url.startsWith("tel:")) {
                     startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse(url)));
                     return true;
                 }
-                return false;
+                if (url.startsWith("https://")) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    return true;
+                }
+                // Block cleartext HTTP and unknown URL schemes from the WebView.
+                return true;
             }
         });
 
