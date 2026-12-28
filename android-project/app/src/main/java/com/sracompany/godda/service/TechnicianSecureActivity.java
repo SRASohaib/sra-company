@@ -108,15 +108,18 @@ public final class TechnicianSecureActivity extends Activity {
         loadCallsButton.setOnClickListener(v -> loadCalls());
 
         selfEnteredCallButton = new Button(this);
-        selfEnteredCallButton.setText("＋  Add My Own Service Call");
+        selfEnteredCallButton.setText("＋  ADD MY OWN SERVICE CALL");
         selfEnteredCallButton.setTextSize(16);
-        root.addView(selfEnteredCallButton);
+        selfEnteredCallButton.setAllCaps(false);
+        root.addView(selfEnteredCallButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 64));
         selfEnteredCallButton.setVisibility(View.GONE);
         selfEnteredCallButton.setOnClickListener(v -> showSelfEnteredCallForm());
 
         loadPartsButton = new Button(this);
         loadPartsButton.setText("My Parts — Rental / Return");
-        root.addView(loadPartsButton);
+        root.addView(loadPartsButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         loadPartsButton.setVisibility(View.GONE);
         loadPartsButton.setOnClickListener(v -> loadMyParts());
 
