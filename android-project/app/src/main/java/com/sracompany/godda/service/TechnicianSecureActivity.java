@@ -1035,12 +1035,13 @@ public final class TechnicianSecureActivity extends Activity {
                     }
                     String requestedFor = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(calendar.getTime());
                     String requestKey = UUID.randomUUID().toString();
+                    boolean customerAccepted = customerConfirmed.isChecked();
                     JSONObject profileSnapshot = selectedProfile;
                     setBusy(true, "Submitting follow-up request…");
                     executor.execute(() -> {
                         try {
                             JSONObject result = api.requestCallFollowup(profileSnapshot, call.getString("id"),
-                                    requestedFor, reasonValue, customerConfirmed.isChecked(), requestKey);
+                                    requestedFor, reasonValue, customerAccepted, requestKey);
                             runOnUiThread(() -> {
                                 setBusy(false, "Follow-up request submitted: " + result.optString("status", "pending review")
                                         + ". Admin approval is required.");
