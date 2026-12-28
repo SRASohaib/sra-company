@@ -192,6 +192,33 @@ public final class SupabaseTechnicianApi {
         return "true".equalsIgnoreCase(result.replace("\"", "").trim());
     }
 
+    /** Submits a technician job report for mandatory Admin review; completion is never technician-triggered. */
+    public JSONObject submitJobReport(JSONObject technicianProfile, JSONObject call, JSONObject details) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || call == null || details == null
+                || !technicianProfile.optString("business_id").equals(call.optString("business_id"))
+                || !technicianProfile.optString("id").equals(call.optString("technician_id"))) {
+            throw new SecurityException("Job report must belong to a call assigned to this technician.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        if (!user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "job_reports", "create", token)) {
+            throw new SecurityException("Job report submission is disabled for this technician.");
+        }
+        JSONObject payload = new JSONObject(details.toString());
+        payload.put("p_business_id", technicianProfile.getString("business_id"));
+        payload.put("p_service_call_id", call.getString("id"));
+        payload.put("p_request_key", UUID.randomUUID().toString());
+        String response = requestText("POST", "/rest/v1/rpc/technician_submit_job_report", token, payload);
+        if (response == null || response.trim().isEmpty()) {
+            throw new IllegalStateException("The server did not confirm the job report.");
+        }
+        return new JSONObject(response);
+    }
+
     /** Lists the signed-in technician's own issued parts and remaining custody quantities. */
     public JSONArray getOwnPartCustody(JSONObject technicianProfile) throws Exception {
         requireBackgroundThread();
