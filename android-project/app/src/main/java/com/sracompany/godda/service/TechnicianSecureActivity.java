@@ -35,6 +35,7 @@ public final class TechnicianSecureActivity extends Activity {
     private Button signInButton;
     private Button loadCallsButton;
     private Button selfEnteredCallButton;
+    private Button loadPartsButton;
     private Button signOutButton;
     private Spinner profileSpinner;
     private TextView statusText;
@@ -44,6 +45,7 @@ public final class TechnicianSecureActivity extends Activity {
     private JSONObject pendingMediaCall;
     private boolean pendingCustomerConsent;
     private boolean canAttachWorkMedia;
+    private boolean canReturnParts;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -110,6 +112,12 @@ public final class TechnicianSecureActivity extends Activity {
         root.addView(selfEnteredCallButton);
         selfEnteredCallButton.setVisibility(View.GONE);
         selfEnteredCallButton.setOnClickListener(v -> showSelfEnteredCallForm());
+
+        loadPartsButton = new Button(this);
+        loadPartsButton.setText("My Parts — Rental / Return");
+        root.addView(loadPartsButton);
+        loadPartsButton.setVisibility(View.GONE);
+        loadPartsButton.setOnClickListener(v -> loadMyParts());
 
         signOutButton = new Button(this);
         signOutButton.setText("Sign Out");
@@ -213,10 +221,18 @@ public final class TechnicianSecureActivity extends Activity {
         executor.execute(() -> {
             boolean canAdd = false;
             boolean canUpload = false;
+            boolean canViewParts = false;
+            boolean canReturn = false;
             try {
                 canAdd = api.isModuleActionAllowed(profileSnapshot, "add_call", "create");
             } catch (Exception ignored) {
                 // Fail closed: feature remains hidden when permission lookup fails.
+            }
+            try {
+                canViewParts = api.isModuleActionAllowed(profileSnapshot, "parts_rental_return", "view");
+                canReturn = api.isModuleActionAllowed(profileSnapshot, "parts_rental_return", "create");
+            } catch (Exception ignored) {
+                // Fail closed: parts custody controls remain hidden or read-only.
             }
             try {
                 canUpload = api.isModuleActionAllowed(profileSnapshot, "work_media", "create");
@@ -225,14 +241,123 @@ public final class TechnicianSecureActivity extends Activity {
             }
             final boolean allowAdd = canAdd;
             final boolean allowUpload = canUpload;
+            final boolean allowViewParts = canViewParts;
+            final boolean allowReturn = canReturn;
             runOnUiThread(() -> {
                 if (selectedProfile != null
                         && selectedProfile.optString("id").equals(profileSnapshot.optString("id"))) {
                     selfEnteredCallButton.setVisibility(allowAdd ? View.VISIBLE : View.GONE);
                     canAttachWorkMedia = allowUpload;
+                    canReturnParts = allowReturn;
+                    loadPartsButton.setVisibility(allowViewParts ? View.VISIBLE : View.GONE);
                 }
             });
         });
+    }
+
+
+    private void loadMyParts() {
+        if (selectedProfile == null) return;
+        JSONObject profileSnapshot = selectedProfile;
+        setBusy(true, "Loading your issued parts…");
+        executor.execute(() -> {
+            try {
+                JSONArray parts = api.getOwnPartCustody(profileSnapshot);
+                runOnUiThread(() -> {
+                    renderParts(parts);
+                    setBusy(false, parts.length() + " issued part record(s) loaded.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> setBusy(false, "Parts custody unavailable: " + safeMessage(error)));
+            }
+        });
+    }
+
+    private void renderParts(JSONArray parts) {
+        content.removeAllViews();
+        if (parts.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No parts have been issued to you.");
+            empty.setPadding(0, 18, 0, 18);
+            content.addView(empty);
+            return;
+        }
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.optJSONObject(i);
+            if (part == null) continue;
+            double outstanding = part.optDouble("outstanding_quantity", 0);
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(16, 14, 16, 14);
+            item.setBackgroundColor(0xfff1f5f9);
+            TextView details = new TextView(this);
+            details.setText(part.optString("part_name", "Issued part")
+                    + (part.optString("part_code").isEmpty() ? "" : " · " + part.optString("part_code"))
+                    + "\nIssued: " + part.optString("issued_quantity", "0")
+                    + "   Returned: " + part.optString("returned_quantity", "0")
+                    + "   Used: " + part.optString("consumed_quantity", "0")
+                    + "\nRemaining with you: " + part.optString("outstanding_quantity", "0")
+                    + "\nTechnician rate: ₹" + part.optString("unit_rate", "0"));
+            details.setTextSize(14);
+            details.setTextColor(0xff203247);
+            item.addView(details);
+            if (canReturnParts && outstanding > 0) {
+                Button returnButton = new Button(this);
+                returnButton.setText("Return unused part");
+                returnButton.setOnClickListener(v -> showPartReturnDialog(part));
+                item.addView(returnButton);
+            }
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = 12;
+            content.addView(item, params);
+        }
+    }
+
+    private void showPartReturnDialog(JSONObject part) {
+        EditText quantity = new EditText(this);
+        quantity.setHint("Quantity to return");
+        quantity.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText notes = new EditText(this);
+        notes.setHint("Return remarks (optional)");
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        form.addView(quantity);
+        form.addView(notes);
+        new AlertDialog.Builder(this)
+                .setTitle("Return " + part.optString("part_name", "part"))
+                .setMessage("Remaining with you: " + part.optString("outstanding_quantity", "0"))
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Confirm return", (dialog, which) -> {
+                    try {
+                        double amount = Double.parseDouble(fieldValue(quantity));
+                        double outstanding = part.optDouble("outstanding_quantity", 0);
+                        if (amount <= 0 || amount > outstanding) {
+                            statusText.setText("Return quantity must be above zero and no more than remaining quantity.");
+                            return;
+                        }
+                        JSONObject profileSnapshot = selectedProfile;
+                        String issueId = part.getString("issue_id");
+                        String returnNotes = fieldValue(notes);
+                        setBusy(true, "Recording returned parts in the stock ledger…");
+                        executor.execute(() -> {
+                            try {
+                                api.returnIssuedPart(profileSnapshot, issueId, amount, returnNotes);
+                                runOnUiThread(() -> {
+                                    setBusy(false, "Unused part return recorded.");
+                                    loadMyParts();
+                                });
+                            } catch (Exception error) {
+                                runOnUiThread(() -> setBusy(false, "Part return failed: " + safeMessage(error)));
+                            }
+                        });
+                    } catch (Exception invalid) {
+                        statusText.setText("Enter a valid return quantity.");
+                    }
+                })
+                .show();
     }
 
     private void loadCalls() {
@@ -479,7 +604,9 @@ public final class TechnicianSecureActivity extends Activity {
                 signInButton.setVisibility(View.VISIBLE);
                 loadCallsButton.setVisibility(View.GONE);
                 selfEnteredCallButton.setVisibility(View.GONE);
+                loadPartsButton.setVisibility(View.GONE);
                 canAttachWorkMedia = false;
+                canReturnParts = false;
                 signOutButton.setVisibility(View.GONE);
                 profileSpinner.setVisibility(View.GONE);
                 setBusy(false, "Signed out.");
@@ -492,6 +619,7 @@ public final class TechnicianSecureActivity extends Activity {
         signInButton.setEnabled(!busy);
         loadCallsButton.setEnabled(!busy);
         selfEnteredCallButton.setEnabled(!busy);
+        loadPartsButton.setEnabled(!busy);
         signOutButton.setEnabled(!busy);
     }
 
