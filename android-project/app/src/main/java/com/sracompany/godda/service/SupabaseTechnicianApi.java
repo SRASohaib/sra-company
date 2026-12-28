@@ -302,7 +302,7 @@ public final class SupabaseTechnicianApi {
 
     /** Records a customer payment actually received by this technician for their own completed call. */
     public String recordCustomerCollection(JSONObject technicianProfile, JSONObject call, double amount,
-                                           String paymentMethod, String reference, String notes) throws Exception {
+                                           String paymentMethod, String reference, String requestKey, String notes) throws Exception {
         requireBackgroundThread();
         if (technicianProfile == null || call == null || amount <= 0
                 || !technicianProfile.optString("business_id").equals(call.optString("business_id"))
@@ -328,7 +328,10 @@ public final class SupabaseTechnicianApi {
         body.put("p_gross_amount", amount);
         body.put("p_payment_method", paymentMethod);
         body.put("p_payment_reference", reference == null ? "" : reference.trim());
-        body.put("p_request_key", UUID.randomUUID().toString());
+        if (requestKey == null || requestKey.trim().isEmpty()) {
+            throw new IllegalArgumentException("A stable collection request key is required.");
+        }
+        body.put("p_request_key", requestKey.trim());
         body.put("p_notes", notes == null ? "" : notes.trim());
         String result = requestText("POST",
                 "/rest/v1/rpc/technician_record_service_call_collection", token, body);
