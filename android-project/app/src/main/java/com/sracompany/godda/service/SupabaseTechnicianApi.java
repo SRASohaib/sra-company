@@ -192,6 +192,24 @@ public final class SupabaseTechnicianApi {
         return "true".equalsIgnoreCase(result.replace("\"", "").trim());
     }
 
+    /** Loads only the selected technician's own job reports, newest first. */
+    public JSONArray getOwnJobReports(JSONObject technicianProfile) throws Exception {
+        requireBackgroundThread();
+        JSONObject user = getAuthenticatedUser();
+        if (technicianProfile == null || !user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "job_reports", "view", token)) {
+            throw new SecurityException("Job report history is disabled for this technician.");
+        }
+        String path = "/rest/v1/technician_job_reports?select=id,service_call_id,review_status,admin_review_notes,completion_requested,technician_submitted_at"
+                + "&business_id=eq." + encode(technicianProfile.getString("business_id"))
+                + "&technician_id=eq." + encode(technicianProfile.getString("id"))
+                + "&order=technician_submitted_at.desc&limit=200";
+        return requestArray("GET", path, token, null);
+    }
+
     /** Submits a technician job report for mandatory Admin review; completion is never technician-triggered. */
     public JSONObject submitJobReport(JSONObject technicianProfile, JSONObject call, JSONObject details) throws Exception {
         requireBackgroundThread();
