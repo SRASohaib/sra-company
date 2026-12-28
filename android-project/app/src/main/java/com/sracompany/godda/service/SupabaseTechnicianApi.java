@@ -142,7 +142,7 @@ public final class SupabaseTechnicianApi {
     }
 
     /** Creates a technician self-entered call through the permission-gated, idempotent database RPC. */
-    public JSONObject createSelfEnteredCall(JSONObject technicianProfile, JSONObject details) throws Exception {
+    public JSONObject createSelfEnteredCall(JSONObject technicianProfile, JSONObject details, String requestKey) throws Exception {
         requireBackgroundThread();
         if (technicianProfile == null || details == null) {
             throw new IllegalArgumentException("Technician profile and call details are required.");
@@ -160,7 +160,8 @@ public final class SupabaseTechnicianApi {
         }
         JSONObject payload = new JSONObject(details.toString());
         payload.put("p_business_id", businessId);
-        payload.put("p_request_key", UUID.randomUUID().toString());
+        if (requestKey == null || requestKey.trim().isEmpty()) throw new IllegalArgumentException("Call request key is required.");
+        payload.put("p_request_key", requestKey.trim());
         String response = requestText("POST",
                 "/rest/v1/rpc/technician_create_self_entered_service_call", token, payload);
         if (response == null || response.trim().isEmpty()) {
@@ -211,7 +212,7 @@ public final class SupabaseTechnicianApi {
     }
 
     /** Submits a technician job report for mandatory Admin review; completion is never technician-triggered. */
-    public JSONObject submitJobReport(JSONObject technicianProfile, JSONObject call, JSONObject details) throws Exception {
+    public JSONObject submitJobReport(JSONObject technicianProfile, JSONObject call, JSONObject details, String requestKey) throws Exception {
         requireBackgroundThread();
         if (technicianProfile == null || call == null || details == null
                 || !technicianProfile.optString("business_id").equals(call.optString("business_id"))
@@ -229,7 +230,8 @@ public final class SupabaseTechnicianApi {
         JSONObject payload = new JSONObject(details.toString());
         payload.put("p_business_id", technicianProfile.getString("business_id"));
         payload.put("p_service_call_id", call.getString("id"));
-        payload.put("p_request_key", UUID.randomUUID().toString());
+        if (requestKey == null || requestKey.trim().isEmpty()) throw new IllegalArgumentException("Job report request key is required.");
+        payload.put("p_request_key", requestKey.trim());
         String response = requestText("POST", "/rest/v1/rpc/technician_submit_job_report", token, payload);
         if (response == null || response.trim().isEmpty()) {
             throw new IllegalStateException("The server did not confirm the job report.");
