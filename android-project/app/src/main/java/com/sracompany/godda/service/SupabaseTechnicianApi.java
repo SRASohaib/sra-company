@@ -169,6 +169,29 @@ public final class SupabaseTechnicianApi {
         return new JSONObject(response);
     }
 
+    /** Starts only a call assigned to the selected technician/tenant profile. */
+    public boolean startAssignedCall(JSONObject technicianProfile, JSONObject call) throws Exception {
+        requireBackgroundThread();
+        if (technicianProfile == null || call == null
+                || !technicianProfile.optString("business_id").equals(call.optString("business_id"))
+                || !technicianProfile.optString("id").equals(call.optString("technician_id"))) {
+            throw new SecurityException("This service call is not assigned to the selected technician profile.");
+        }
+        JSONObject user = getAuthenticatedUser();
+        if (!user.getString("id").equals(technicianProfile.optString("user_id"))) {
+            throw new SecurityException("Technician profile does not belong to the signed-in user.");
+        }
+        String token = requireFreshSession().getString("access_token");
+        if (!hasModulePermission(technicianProfile.getString("business_id"), "assigned_calls", "edit", token)) {
+            throw new SecurityException("Starting assigned calls is disabled for this technician.");
+        }
+        JSONObject body = new JSONObject();
+        body.put("p_business_id", technicianProfile.getString("business_id"));
+        body.put("p_service_call_id", call.getString("id"));
+        String result = requestText("POST", "/rest/v1/rpc/technician_start_assigned_call_for_business", token, body);
+        return "true".equalsIgnoreCase(result.replace("\"", "").trim());
+    }
+
     /** Lists the signed-in technician's own issued parts and remaining custody quantities. */
     public JSONArray getOwnPartCustody(JSONObject technicianProfile) throws Exception {
         requireBackgroundThread();
