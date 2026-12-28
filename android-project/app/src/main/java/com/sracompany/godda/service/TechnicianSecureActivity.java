@@ -20,6 +20,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -52,6 +53,8 @@ public final class TechnicianSecureActivity extends Activity {
     private boolean canSubmitJobReports;
     private boolean canCollectPayments;
     private boolean canViewEarnings;
+    private String pendingCollectionCallId;
+    private String pendingCollectionRequestKey;
     private static final int REQUEST_WORK_MEDIA = 4207;
 
     @Override
@@ -598,12 +601,19 @@ public final class TechnicianSecureActivity extends Activity {
                         String paymentMethod = methods[method.getSelectedItemPosition()];
                         String paymentReference = fieldValue(reference);
                         String noteValue = fieldValue(notes);
+                        if (!call.getString("id").equals(pendingCollectionCallId) || pendingCollectionRequestKey == null) {
+                            pendingCollectionCallId = call.getString("id");
+                            pendingCollectionRequestKey = UUID.randomUUID().toString();
+                        }
+                        String requestKey = pendingCollectionRequestKey;
                         setBusy(true, "Submitting customer collection for Admin reconciliation…");
                         executor.execute(() -> {
                             try {
                                 api.recordCustomerCollection(profileSnapshot, callSnapshot, value,
-                                        paymentMethod, paymentReference, noteValue);
+                                        paymentMethod, paymentReference, requestKey, noteValue);
                                 runOnUiThread(() -> {
+                                    pendingCollectionCallId = null;
+                                    pendingCollectionRequestKey = null;
                                     setBusy(false, "Customer collection reported. Business Admin must reconcile the amount.");
                                     loadCalls();
                                 });
