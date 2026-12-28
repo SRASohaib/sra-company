@@ -333,6 +333,11 @@ public final class TechnicianSecureActivity extends Activity {
             details.setTextColor(0xff203247);
             item.addView(details);
             if (canReturnParts && outstanding > 0) {
+                Button usedButton = new Button(this);
+                usedButton.setText("Mark part as used");
+                usedButton.setOnClickListener(v -> showPartConsumedDialog(part));
+                item.addView(usedButton);
+
                 Button returnButton = new Button(this);
                 returnButton.setText("Return unused part");
                 returnButton.setOnClickListener(v -> showPartReturnDialog(part));
@@ -343,6 +348,55 @@ public final class TechnicianSecureActivity extends Activity {
             params.bottomMargin = 12;
             content.addView(item, params);
         }
+    }
+
+
+    private void showPartConsumedDialog(JSONObject part) {
+        EditText quantity = new EditText(this);
+        quantity.setHint("Quantity used");
+        quantity.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        EditText notes = new EditText(this);
+        notes.setHint("Work / usage remarks (optional)");
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(20, 8, 20, 8);
+        form.addView(quantity);
+        form.addView(notes);
+        new AlertDialog.Builder(this)
+                .setTitle("Report used " + part.optString("part_name", "part"))
+                .setMessage("Remaining with you: " + part.optString("outstanding_quantity", "0")
+                        + ". Admin will verify and post the parts finance entry.")
+                .setView(form)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Submit usage", (dialog, which) -> {
+                    try {
+                        double amount = Double.parseDouble(fieldValue(quantity));
+                        double outstanding = part.optDouble("outstanding_quantity", 0);
+                        if (amount <= 0 || amount > outstanding) {
+                            statusText.setText("Used quantity must be above zero and no more than remaining quantity.");
+                            return;
+                        }
+                        JSONObject profileSnapshot = selectedProfile;
+                        String issueId = part.getString("issue_id");
+                        String callId = part.optString("service_call_id", "");
+                        String usageNotes = fieldValue(notes);
+                        setBusy(true, "Recording used parts…");
+                        executor.execute(() -> {
+                            try {
+                                api.reportConsumedPart(profileSnapshot, issueId, amount, callId, usageNotes);
+                                runOnUiThread(() -> {
+                                    setBusy(false, "Part usage reported. Admin verification is required for finance posting.");
+                                    loadMyParts();
+                                });
+                            } catch (Exception error) {
+                                runOnUiThread(() -> setBusy(false, "Part usage could not be reported: " + safeMessage(error)));
+                            }
+                        });
+                    } catch (Exception invalid) {
+                        statusText.setText("Enter a valid used quantity.");
+                    }
+                })
+                .show();
     }
 
     private void showPartReturnDialog(JSONObject part) {
