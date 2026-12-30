@@ -72,9 +72,10 @@ public final class SecureSessionStoreTest {
         store.save(session);
         String encoded = preferences.getString("encrypted_session", "");
         assertTrue(encoded.length() > 16);
-        char replacement = encoded.charAt(encoded.length() - 1) == 'A' ? 'B' : 'A';
+        int tamperIndex = encoded.length() / 2;
+        char replacement = encoded.charAt(tamperIndex) == 'A' ? 'B' : 'A';
         preferences.edit().putString("encrypted_session",
-                encoded.substring(0, encoded.length() - 1) + replacement).commit();
+                encoded.substring(0, tamperIndex) + replacement + encoded.substring(tamperIndex + 1)).commit();
 
         assertThrows(Exception.class, () -> store.load());
     }
