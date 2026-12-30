@@ -1355,10 +1355,26 @@ public final class TechnicianSecureActivity extends Activity {
                         details.put("p_remarks", fieldValue(remarks));
                         details.put("p_warranty_type", warrantyValues[warranty.getSelectedItemPosition()]);
                         String amount = fieldValue(paymentAmount);
-                        if (!amount.isEmpty()) details.put("p_ow_payment_amount", Double.parseDouble(amount));
-                        else details.put("p_ow_payment_amount", JSONObject.NULL);
                         String[] methods = {null, "cash", "upi", "bank_transfer", "cheque", "other"};
                         String method = methods[paymentMethod.getSelectedItemPosition()];
+                        if (!amount.isEmpty()) {
+                            double parsedAmount = Double.parseDouble(amount);
+                            if (!Double.isFinite(parsedAmount) || parsedAmount <= 0) {
+                                statusText.setText("OW payment amount must be a valid amount greater than ₹0.");
+                                return;
+                            }
+                            if (method == null) {
+                                statusText.setText("Please select how the OW payment was received.");
+                                return;
+                            }
+                            details.put("p_ow_payment_amount", parsedAmount);
+                        } else {
+                            if (method != null || !fieldValue(paymentReference).isEmpty()) {
+                                statusText.setText("Enter the received amount before adding payment method or reference.");
+                                return;
+                            }
+                            details.put("p_ow_payment_amount", JSONObject.NULL);
+                        }
                         if (method != null) details.put("p_ow_payment_method", method);
                         else details.put("p_ow_payment_method", JSONObject.NULL);
                         details.put("p_ow_payment_reference", fieldValue(paymentReference));
