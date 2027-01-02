@@ -43,5 +43,8 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
+          disable-animations: true
+          emulator-options: "-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim"
           script: |
             cd android-project && gradle connectedDebugAndroidTest --no-daemon
